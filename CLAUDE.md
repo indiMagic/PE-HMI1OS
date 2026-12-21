@@ -1,0 +1,37 @@
+# PE-HMI1 OS — instructions for Claude
+
+PE-HMI1 OS is a fork of EmbrinOS (project `../OS`) for the Renesas Synergy PE-HMI1 v2.0. EmbrinOS is a lightweight operating system for microcontrollers. Hardware drivers live in the firmware (internal flash) and are switched on or off at boot by `embrin.cfg` on external flash. Apps ("Pods") are installed on external flash, shown as icons on a home screen, and run one at a time in a sandbox.
+
+The full specification is `docs/KyronOS_SRS.pdf` (KY-SRS-001 v2.0). Requirement IDs such as `CFG-04` refer to it. The system was called KyronOS before; the SRS still uses that name (and `kyron.cfg`). When a task names an ID, read that section first.
+
+Every document and the start-up screen follow `docs/BRANDING.md` (logo, cover page, author and company). Build the PDFs with `python tools/make-docs.py`, the logo files with `python tools/make-logo.py`.
+
+## Architecture rules (never break these)
+
+1. **Three layers: hardware -> kernel -> user programs.**
+   - `hardware/<board>/` holds ALL hardware-specific code: drivers, pin map, CPU hooks, linker files, vendor SDK use.
+   - `kernel/` is identical for every board. It must not include vendor headers (`stm32h7xx*.h`, `esp_*.h`, `driver/*.h`) or touch registers. It calls only the driver interface in `kernel/include/embrin/`.
+   - Pods talk only to the kernel through KGate.
+2. **The kernel is built on FreeRTOS** through a thin OS abstraction in `kernel/os/`. On ESP32-S3 this is ESP-IDF's FreeRTOS (Wi-Fi/BLE need it).
+3. **The driver interface and the KGate API are versioned and append-only.** Never change or remove an existing function. Add new ones at the end and bump the minor version.
+4. **Disabled drivers use zero RAM.** A driver allocates buffers, tasks and DMA only in its start function, never statically.
+5. **Pin ownership goes through the pin manager.** No driver configures a pin it was not granted.
+6. **Core drivers** (external flash, display, touch) always start before `embrin.cfg` is read and can never be disabled.
+7. **Only the Settings Pod writes `embrin.cfg`.** Writes go to the second copy and then switch over (two copies plus checksum).
+8. **No fixed addresses in the kernel.** Framebuffers, Pod slots and heaps come from the port's memory map.
+
+## Board
+
+Renesas Synergy PE-HMI1 v2.0: S7G2 (Cortex-M4F 240 MHz, MPU, 4 MB code flash, 640 KB SRAM), 32 MB SDRAM (MT48LC16M16A2), 2 GB eMMC on SDHI (no QSPI flash, **not memory-mapped: Pods are copied to SDRAM and run there**), 7" 800x480 RGB (GLCDC), FT5302 touch on I2C1, KSZ8091 Ethernet (RMII, MDIO readable), USB host and device, DAC speaker, SEGGER J-Link Lite on J12. Facts and pin map: `docs/PE-HMI1_notes.md`. Hardware folder: `hardware/pe-hmi1/` (the port is still to be written, see its README). Build: CMake + arm-none-eabi-gcc, Pods with `-mcpu=cortex-m4 -mfpu=fpv4-sp-d16` (single-precision floats only, no `double`).
+
+## Rules for this project
+
+- Architecture rules above stay. The kernel is a copy of EmbrinOS's; keep it free of vendor headers.
+- No Renesas vendor package (SSP) code without asking; registers are programmed directly, and the open RA6M3 register header (the S7G2's successor) is a reference to be approved before use.
+- Plan first, one requirement group per task, host tests for kernel code, commit messages start with the area or requirement (e.g. `PORT:`), and add clear log lines because the hardware cannot be seen.
+- Do not write the board's internal flash without asking (it holds Renesas's demo). Keep a backup before the first write.
+- Never put keys or certificates in the repository.
+
+## Current milestone
+
+Project created from EmbrinOS on 2026-12-21: kernel, Pod SDK, sample Pods (hello, calculator, ports), no board port yet.

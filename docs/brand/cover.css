@@ -1,0 +1,37 @@
+/* The cover page of every EmbrinOS document (docs/BRANDING.md). A4. */
+@font-face { font-family: Inter; src: url(../guide/Inter.ttf); font-weight: 100 900; }
+.cv { width: 210mm; height: 297mm; position: relative; overflow: hidden; break-after: page;
+  background: linear-gradient(155deg, #0c1d3a 0%, #0c1d3a 45%, #0a3391 100%); color: #fff;
+  font-family: Inter, sans-serif; padding: 18mm 18mm 0; -webkit-print-color-adjust: exact;
+  print-color-adjust: exact; }
+.cv * { box-sizing: border-box; margin: 0; padding: 0; }
+.cv-logo { height: 14mm; display: block; position: relative; }
+.cv-tiles { position: absolute; right: -38mm; top: -30mm; width: 130mm; height: 130mm;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 9mm; transform: rotate(12deg); }
+.cv-tiles i { background: #0b5fff; opacity: .28; border-radius: 9mm; }
+.cv-tiles i:first-child { clip-path: polygon(34% 0, 100% 0, 100% 100%, 0 100%, 0 34%); }
+.cv-tiles i:nth-child(4) { opacity: .55; }
+.cv .cv-kind { margin-top: 27mm; font-size: 10pt; font-weight: 700; letter-spacing: .2em;
+  text-transform: uppercase; color: #7fabff; position: relative; }
+.cv h1 { font-size: 40pt; line-height: 1.06; letter-spacing: -.03em; margin-top: 4mm; position: relative; }
+.cv .cv-lead { font-size: 12.5pt; line-height: 1.5; color: #c3d2ef; max-width: 135mm; margin-top: 6mm;
+  position: relative; }
+.cv-screens { display: grid; gap: 4mm; margin-top: 11mm; position: relative; }
+.cv-screens img { width: 100%; display: block; border-radius: 3mm; border: 2.5mm solid #16294c;
+  box-shadow: 0 5mm 12mm rgba(0, 0, 0, .35); }
+.cv-1 { padding: 0 6mm; }
+.cv-4 { grid-template-columns: 1fr 1fr; }
+.cv-layers { margin-top: 12mm; display: grid; gap: 4mm; position: relative; }
+.cv-layers div { border-radius: 4mm; padding: 6mm 8mm; display: flex; justify-content: space-between;
+  align-items: center; gap: 6mm; }
+.cv-layers b { font-size: 15pt; white-space: nowrap; }
+.cv-layers span { font-size: 9.5pt; text-align: right; }
+.cv-layers .a { background: #fff; color: #0c1d3a; }
+.cv-layers .k { background: #0b5fff; }
+.cv-layers .h { background: #16294c; border: .4mm solid #3d5a92; }
+.cv-foot { position: absolute; left: 0; right: 0; bottom: 0; background: #fff; color: #0c1d3a;
+  border-top: 2mm solid #0b5fff; padding: 9mm 18mm 11mm; display: grid;
+  grid-template-columns: 1fr 1.3fr 1.5fr .9fr; gap: 5mm; }
+.cv-foot span { display: block; font-size: 7pt; font-weight: 700; letter-spacing: .14em;
+  text-transform: uppercase; color: #0b5fff; margin-bottom: 1.5mm; }
+.cv-foot b { font-size: 9.5pt; font-weight: 600; line-height: 1.4; }

@@ -1,0 +1,28 @@
+# Build output
+build/
+*.o
+*.elf
+*.bin
+*.hex
+*.map
+
+# Built apps, copied here ready to install
+user/kpod/
+
+# ESP-IDF
+sdkconfig
+sdkconfig.old
+managed_components/
+
+# Python
+__pycache__/
+*.pyc
+
+# Local settings and secrets
+.claude/settings.local.json
+.env
+*.pem
+*.key
+
+# Built PC tools
+tools/bin/
