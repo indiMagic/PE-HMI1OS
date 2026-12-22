@@ -142,6 +142,9 @@ static uint32_t pod_touch(void)
 }
 
 /* Defaults of the two optional port functions: a Pod runs where it is stored. */
+/* Since interface 0.13: boards with Wi-Fi say so; Home shows the Wi-Fi symbol then. */
+__attribute__((weak)) bool port_net_wireless(void) { return false; }
+__attribute__((weak)) void port_wifi_configure(const char *ssid, const char *password) { (void)ssid; (void)password; }
 __attribute__((weak)) uint32_t port_pod_link(const uint8_t *image) { return (uint32_t)(uintptr_t)image; }
 __attribute__((weak)) const uint8_t *port_pod_exec(const uint8_t *image, uint32_t size)
 {

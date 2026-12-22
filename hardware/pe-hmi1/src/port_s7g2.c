@@ -12,6 +12,7 @@
 #include "memmap.h"
 #include "port_s7g2.h"
 #include "usbh.h"
+#include "wifi/wifi.h"
 
 /* An NVIC slot no peripheral is linked to (ICU event link not set): raised in software to hand a
  * Pod event to the kernel. */
@@ -123,10 +124,12 @@ bool port_media_read(uint32_t media, uint32_t sector, uint8_t *buffer)
     return port_media_read_many(media, sector, buffer, 1);
 }
 void port_media_close(uint32_t media) { (void)media; }
+/* ---- Network: Wi-Fi (GT202 module, wifi/wifi.c). The Ethernet port is not driven yet. ---- */
 void port_net_configure(bool dhcp, uint32_t ip, uint32_t mask, uint32_t gateway, uint32_t dns)
 {
-    (void)dhcp; (void)ip; (void)mask; (void)gateway; (void)dns;
+    wifi_configure_address(dhcp, ip, mask, gateway, dns);
 }
+void port_wifi_configure(const char *ssid, const char *password) { wifi_configure(ssid, password); }
 
 /* ---- Drivers that are not written yet ---- */
 
@@ -175,15 +178,16 @@ bool port_usb_attached(bool watch)
     config_mailbox_poll();
     return usbh_poll();
 }
-bool port_net_enabled(void) { return false; }
-bool port_net_status(port_net_t *out) { (void)out; return false; }
+bool port_net_enabled(void) { return wifi_enabled(); }
+bool port_net_wireless(void) { return true; }
+bool port_net_status(port_net_t *out) { return wifi_status(out); }
+/* The module keeps its connection to the network between Pods; nothing is taken down. */
 void port_net_stop(void) {}
 int32_t port_sock(uint32_t op, int32_t handle, void *buf, uint32_t len, uint32_t arg)
 {
-    (void)op; (void)handle; (void)buf; (void)len; (void)arg;
-    return PORT_SOCK_ERR;
+    return wifi_sock(op, handle, buf, len, arg);
 }
-uint32_t port_net_time(void) { return 0; }
+uint32_t port_net_time(void) { return wifi_time(); }
 bool port_random(void *out, uint32_t length) { (void)out; (void)length; return false; }
 int32_t port_picture_decode(const uint8_t *jpeg, uint32_t len, uint32_t x, uint32_t y,
                             uint32_t max_w, uint32_t max_h)

@@ -1,0 +1,8 @@
+Qualcomm QCA4002/4 Host Driver SDK v3.3.6, as published in the MDK-Packs pack
+MDK-Packs.QCA400x_Host_Driver_SDK 1.1.1 (2021-03-02):
+https://github.com/MDK-Packs/Pack/raw/master/QCA400x_Host_Driver_SDK/MDK-Packs.QCA400x_Host_Driver_SDK.1.1.1.pack
+
+Unmodified. License: BSD-3-Clause (License.txt, license_terms.txt); port/ files are (c) Arm, zlib license.
+Used for the GT202 Wi-Fi module of the PE-HMI1 (approved by the project owner, 2026-12-22).
+The configuration files (a_config.h, QCA400x_Config.h, QCA400x_HW.c) are replaced by the board's own
+copies in hardware/pe-hmi1/src/wifi/.

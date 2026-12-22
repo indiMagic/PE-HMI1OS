@@ -34,6 +34,12 @@ void port_net_configure(bool dhcp, uint32_t ip, uint32_t mask, uint32_t gateway,
     net_dhcp = dhcp;
     net_ip = ip;
 }
+static char wifi_ssid[40], wifi_password[80];
+void port_wifi_configure(const char *ssid, const char *password)
+{
+    strcpy(wifi_ssid, ssid);
+    strcpy(wifi_password, password);
+}
 static int last_copy = -1;
 bool port_config_write(uint32_t copy, const void *data, uint32_t size)
 {
@@ -104,6 +110,23 @@ int main(void)
         assert(c.dhcp && c.ip == 0 && warnings == 2);
         config_parse(&c, NULL, 0, warn);
         assert(c.dhcp);
+    }
+    /* [wifi]: plain and quoted values; quotes keep spaces and '#'; a short password is refused */
+    {
+        const char *w = "[wifi]\nssid = \"My Home #2\"   # the router\npassword = \"a b#c d e f\"\n";
+        warnings = 0;
+        config_parse(&c, w, (uint32_t)strlen(w), warn);
+        assert(strcmp(c.ssid, "My Home #2") == 0 && strcmp(c.password, "a b#c d e f") == 0 && warnings == 0);
+        const char *w2 = "[wifi]\nssid = office  # comment\npassword = short\n";
+        config_parse(&c, w2, (uint32_t)strlen(w2), warn);
+        assert(strcmp(c.ssid, "office") == 0 && c.password[0] == '\0' && warnings == 1);
+        const char *w3 = "[wifi]\nssid = \"012345678901234567890123456789012\"\n"; /* 33 characters */
+        config_parse(&c, w3, (uint32_t)strlen(w3), warn);
+        assert(c.ssid[0] == '\0' && warnings == 2);
+        memset(flash, 0xFF, sizeof flash);
+        store(0, 1, "[wifi]\nssid = lab\npassword = 12345678\n");
+        (void)config_start();
+        assert(strcmp(wifi_ssid, "lab") == 0 && strcmp(wifi_password, "12345678") == 0);
     }
     /* saving goes over the older copy with the next number, and reads back */
     {

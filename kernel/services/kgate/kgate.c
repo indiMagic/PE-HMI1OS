@@ -367,20 +367,21 @@ static int32_t pod_sock(const kgate_pod_t *pod, uint32_t ptr)
     if (!port_net_enabled()) {
         return KG_ERR_OFF;
     }
-    if (r.op > KG_SOCK_CLOSE) {
+    if (r.op > KG_SOCK_CLOSE && r.op != KG_SOCK_OPEN_TLS) {
         return -1;
     }
     port_net_t net;
     if (!port_net_status(&net)) { /* also starts the driver the first time */
         return -1;
     }
-    if (r.op == KG_SOCK_OPEN || r.op == KG_SOCK_SEND) {
+    if (r.op == KG_SOCK_OPEN || r.op == KG_SOCK_SEND || r.op == KG_SOCK_OPEN_TLS) {
         const uint8_t *data = r.len <= sizeof chunk ? pod_ptr(pod, r.buf, r.len) : NULL;
         if (data == NULL) {
             return -1;
         }
         memcpy(chunk, data, r.len);
-        return port_sock(r.op, r.handle, chunk, r.len, r.arg);
+        const uint32_t op = r.op == KG_SOCK_OPEN_TLS ? (uint32_t)PORT_SOCK_OPEN_TLS : r.op;
+        return port_sock(op, r.handle, chunk, r.len, r.arg);
     }
     if (r.op == KG_SOCK_RECV) {
         uint32_t room = r.len < sizeof chunk ? r.len : (uint32_t)sizeof chunk;

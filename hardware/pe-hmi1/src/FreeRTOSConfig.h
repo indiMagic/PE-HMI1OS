@@ -24,6 +24,11 @@ _Noreturn void board_panic(void);
 #define INCLUDE_vTaskDelete                     1
 #define INCLUDE_vTaskSuspend                    1
 #define INCLUDE_xTaskGetSchedulerState          1
+/* For the Wi-Fi driver's CMSIS-RTOS2 calls (src/wifi/cmsis_os2.c): semaphores and event groups. */
+#define configUSE_COUNTING_SEMAPHORES           1
+#define INCLUDE_uxTaskPriorityGet               1
+#define INCLUDE_vTaskPrioritySet                1
+#define INCLUDE_xTaskGetCurrentTaskHandle       1
 
 /* 4 priority bits. Interrupts that call FreeRTOS must use priority 5 to 15. */
 #define configKERNEL_INTERRUPT_PRIORITY         (15 << 4)

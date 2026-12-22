@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "embrin/port.h"
+
 #define COLUMNS 4
 #define ICON KPOD_ICON_SIDE
 #define ICON_RADIUS 23
@@ -202,11 +204,17 @@ home_frame_t home_draw(void)
         for (int bar = 0; bar < 3; bar++) {
             gfx_fill(screen, (gfx_rect_t){screen.w - 52, 13 + bar * 10, 30, 4}, LINK);
         }
-        if (net_state != 0) { /* the network symbol: a box on top joined to three below */
-            static const char *const symbol[11] = {
+        if (net_state != 0) {
+            /* Ethernet: a box on top joined to three below. Wi-Fi: three arcs over a dot. */
+            static const char *const wired[11] = {
                 "......#####......", "......#####......", "......#####......", "........#........",
                 "........#........", "..#############..", "..#.....#.....#..", "..#.....#.....#..",
                 ".###...###...###.", ".###...###...###.", ".###...###...###."};
+            static const char *const wireless[11] = {
+                ".....#######.....", "...###########...", ".####.......####.", "###...#####...###",
+                "#...#########...#", "...###.....###...", "......#####......", ".....#######.....",
+                ".................", ".......###.......", ".......###......."};
+            const char *const *symbol = port_net_wireless() ? wireless : wired;
             const int scale = 2, left = screen.w - 52 - 24 - 23 * scale - 16 - 17 * scale, top = 12;
             const uint16_t colour = net_state == 2 ? LINK : GFX_RGB(160, 160, 170);
             for (int row = 0; row < 11; row++) {

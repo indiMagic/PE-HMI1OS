@@ -140,6 +140,18 @@ static bool apply(config_t *cfg, const char *section, const char *key, const cha
             return address(value, &cfg->dns);
         }
     }
+    if (strcmp(section, "wifi") == 0) {
+        if (strcmp(key, "ssid") == 0 && strlen(value) < sizeof cfg->ssid) {
+            strcpy(cfg->ssid, value);
+            return true;
+        }
+        if (strcmp(key, "password") == 0 && strlen(value) < sizeof cfg->password &&
+            (value[0] == '\0' || strlen(value) >= 8U)) { /* WPA2: 8 to 63 characters */
+            strcpy(cfg->password, value);
+            return true;
+        }
+        return false;
+    }
     const int i = driver_index(section); /* a section named after a driver holds its settings */
     if (i < 0) {
         return false;
@@ -168,7 +180,22 @@ void config_parse(config_t *cfg, const char *text, uint32_t length, config_warn_
     for (const char *line = text; text != NULL && line < end;) {
         const char *next = memchr(line, '\n', (size_t)(end - line));
         const char *stop = next != NULL ? next : end;
-        const char *comment = memchr(line, '#', (size_t)(stop - line));
+        /* key = "value": a value in double quotes is taken as written, with its spaces and any
+         * '#' (Wi-Fi names and passwords); a comment may follow the closing quote. */
+        const char *open = NULL, *close = NULL;
+        const char *eq = memchr(line, '=', (size_t)(stop - line));
+        if (eq != NULL && memchr(line, '#', (size_t)(eq - line)) == NULL) {
+            const char *v = eq + 1;
+            while (v < stop && (*v == ' ' || *v == '\t')) {
+                v++;
+            }
+            if (v < stop && *v == '"') {
+                open = v;
+                close = memchr(open + 1, '"', (size_t)(stop - open - 1));
+            }
+        }
+        const char *after = close != NULL ? close + 1 : line;
+        const char *comment = memchr(after, '#', (size_t)(stop - after));
         const char *from = line, *to = comment != NULL ? comment : stop;
 
         line = next != NULL ? next + 1 : end;
@@ -181,14 +208,28 @@ void config_parse(config_t *cfg, const char *text, uint32_t length, config_warn_
             copy_word(section, sizeof section, from + 1, to - 1);
             continue;
         }
-        char key[24] = "", value[24] = "", message[96];
+        char key[24] = "", value[72] = "", message[96];
         if (equals != NULL) {
             copy_word(key, sizeof key, from, equals);
-            copy_word(value, sizeof value, equals + 1, to);
+            if (close != NULL) {
+                const size_t n = (size_t)(close - open - 1);
+                if (n >= sizeof value) {
+                    equals = NULL; /* too long: reported below */
+                } else {
+                    memcpy(value, open + 1, n);
+                    value[n] = '\0';
+                }
+            } else {
+                copy_word(value, sizeof value, equals + 1, to);
+            }
         }
         if (equals == NULL || !apply(cfg, section, key, value)) {
-            snprintf(message, sizeof message, "embrin.cfg: ignored [%s] %.*s", section,
-                     (int)(to - from > 40 ? 40 : to - from), from);
+            if (strcmp(section, "wifi") == 0) { /* never a password in the log */
+                snprintf(message, sizeof message, "embrin.cfg: ignored [wifi] %s (too long, too short or unknown)", key);
+            } else {
+                snprintf(message, sizeof message, "embrin.cfg: ignored [%s] %.*s", section,
+                         (int)(to - from > 40 ? 40 : to - from), from);
+            }
             warn(message);
         }
     }
@@ -295,6 +336,7 @@ bool config_start(void)
     config_parse(&cfg, text, length, port_log);
     config_claim_pins(&cfg, port_log);
     port_net_configure(cfg.dhcp || cfg.ip == 0U, cfg.ip, cfg.mask, cfg.gateway, cfg.dns);
+    port_wifi_configure(cfg.ssid, cfg.password);
     for (uint32_t i = 0; i < CONFIG_DRIVERS && (d = port_driver(i)) != NULL; i++) {
         char message[96];
         const bool ok = cfg.on[i] && port_driver_start(i, cfg.speed[i], cfg.loopback[i]);

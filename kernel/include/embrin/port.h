@@ -193,4 +193,16 @@ bool port_gfx_fill(uint16_t *dst, uint32_t stride, uint32_t height, int x, int y
 bool port_gfx_copy(uint16_t *dst, uint32_t stride, uint32_t height, int x, int y, int w, int h,
                    const uint16_t *src, uint32_t src_stride);
 
+/* Wi-Fi and TLS (since interface 0.13).
+ * PORT_SOCK_OPEN_TLS: like PORT_SOCK_OPEN, but the connection is encrypted with TLS (https); the
+ * host name is sent to the server. A board without TLS returns PORT_SOCK_ERR.
+ * port_wifi_configure: the network name and password from embrin.cfg ([wifi] ssid, password; an
+ * empty password for an open network); call before the first port_net_status. On a board with
+ * Wi-Fi, port_net_* then report the Wi-Fi link. The weak default ignores it. */
+#define PORT_SOCK_OPEN_TLS 5
+void port_wifi_configure(const char *ssid, const char *password);
+/* True if port_net_* report a wireless link (Home then shows a Wi-Fi symbol instead of the
+ * Ethernet one). The weak default says false. */
+bool port_net_wireless(void);
+
 #endif

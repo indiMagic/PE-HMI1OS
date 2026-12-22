@@ -1,0 +1,626 @@
+/* Wi-Fi for the PE-HMI1: the GT202 module (Qualcomm QCA4002) on RSPI0, driven by Qualcomm's host
+ * driver (third_party/qca400x). The module runs its own TCP/IP stack, DHCP, DNS, SNTP and TLS;
+ * this file joins the network named in embrin.cfg and implements the driver interface's network
+ * calls (port_net_*, port_sock) on top of it.
+ *
+ * Pins (board manual 8.3): power-down# P9_4 (output), interrupt# P0_1 (input), SPI in spi_rspi.c.
+ *
+ * Every port_sock call returns at once, as the driver interface asks: the work that waits for the
+ * module (DNS, connect, TLS handshake, send, receive) is done by the "wifi" task, which moves data
+ * between the module and a receive and a send ring for each socket. Nothing is allocated until the
+ * first port_net_status: a board without a network configured spends no RAM on Wi-Fi. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "FreeRTOS.h"
+#include "task.h"
+
+#include "board.h"
+#include "embrin/port.h"
+#include "wifi.h"
+
+#include <a_config.h>
+#include <a_types.h>
+#include <a_osapi.h>
+#include <atheros_stack_offload.h>
+#include <atheros_wifi.h>
+#include <atheros_wifi_api.h>
+#include <qcom_api.h>
+#include <QCA400x.h>
+
+#define PIN_WIFI_PWDN PIN(9, 4)
+#define PIN_WIFI_INT PIN(0, 1)
+
+#define SOCKETS 3U          /* the module offers 4; DNS and SNTP run inside it */
+#define RX_RING 16384U      /* per socket, a power of 2 */
+#define TX_RING 2048U       /* per socket, a power of 2 */
+#define HOST_MAX 64U
+#define JOIN_TIMEOUT_MS 20000U
+#define DHCP_TIMEOUT_MS 20000U
+#define SSL_INBUF 16384
+#define SSL_OUTBUF 3500
+
+/* The QCA400x driver's device: its "MAC" interface reaches this through Custom_Api_GetDriverCxt. */
+QCA400x_WiFi wifiDev;
+extern void WiFi_QCA400x_Pin_INTR_cb(QCA400x_WiFi *pDev);
+extern A_STATUS custom_qapi(QOSAL_UINT8 device_id, QOSAL_UINT32 cmd, QOSAL_VOID *param);
+
+typedef enum { S_FREE, S_OPEN, S_CONNECTING, S_CONNECTED, S_CLOSED, S_FAILED, S_CLOSING } sock_state_t;
+
+typedef struct {
+    volatile sock_state_t state;
+    bool tls;
+    char host[HOST_MAX];
+    uint16_t port;
+    int fd;           /* the module's socket; 0 when none */
+    SSL_CTX *ctx;
+    SSL *ssl;
+    uint8_t *rx, *tx; /* rings; heads and tails only grow */
+    volatile uint32_t rx_head, rx_tail, tx_head, tx_tail;
+} sock_t;
+
+typedef enum { W_OFF, W_STARTING, W_NO_MODULE, W_JOINING, W_LINK, W_READY } wifi_state_t;
+
+static struct {
+    char ssid[33];
+    char password[65];
+    bool configured;
+    bool dhcp;
+    uint32_t ip, mask, gateway, dns; /* static settings, first number in the lowest byte */
+} cfg;
+
+static volatile wifi_state_t state = W_OFF;
+static volatile bool associated;
+static uint8_t mac[6];
+static uint32_t my_ip, my_mask, my_gateway; /* first number in the lowest byte */
+static uint32_t time_base_s, time_base_ms;  /* network clock: seconds at board_ms() == time_base_ms */
+static sock_t *socks;
+static StaticTask_t task_tcb, poll_tcb;
+static StackType_t *task_stack, *poll_stack;
+static TaskHandle_t task;
+
+/* ---- Pins (called by the QCA400x driver through QCA400x_HW.c's functions) ---- */
+
+void WiFi_QCA400x_Pin_PWDN(bool pwdn)
+{
+    board_pins_begin();
+    board_pin_output(PIN_WIFI_PWDN, pwdn); /* high: module runs; low: powered down */
+    board_pins_end();
+}
+
+/* The module pulls its interrupt line low while it has something for the host. There is no
+ * interrupt routing for it yet: this task looks at the line every millisecond and tells the
+ * driver when it falls (the driver is set for edge-triggered interrupts). */
+static void poll_interrupt(void *arg)
+{
+    (void)arg;
+    bool was_low = false;
+    for (;;) {
+        const bool low = !board_pin_read(PIN_WIFI_INT);
+        if (low && !was_low) {
+            WiFi_QCA400x_Pin_INTR_cb(&wifiDev);
+        }
+        was_low = low;
+        vTaskDelay(1);
+    }
+}
+
+/* ---- Helpers ---- */
+
+/* Kernel addresses keep the first number in the lowest byte; the module's API keeps it in the
+ * highest (a.b.c.d is a << 24 | ... | d). */
+static uint32_t to_module(uint32_t a) { return __builtin_bswap32(a); }
+static uint32_t from_module(uint32_t a) { return __builtin_bswap32(a); }
+
+static bool dotted(const char *s, uint32_t *out) /* "a.b.c.d" into the module's order */
+{
+    unsigned a, b, c, d;
+    char tail;
+    if (sscanf(s, "%u.%u.%u.%u%c", &a, &b, &c, &d, &tail) != 4 || a > 255 || b > 255 || c > 255 || d > 255) {
+        return false;
+    }
+    *out = (a << 24) | (b << 16) | (c << 8) | d;
+    return true;
+}
+
+static void log_ip(const char *what, uint32_t kernel_ip)
+{
+    board_log("Wi-Fi: %s %lu.%lu.%lu.%lu", what, (unsigned long)(kernel_ip & 255U),
+              (unsigned long)((kernel_ip >> 8) & 255U), (unsigned long)((kernel_ip >> 16) & 255U),
+              (unsigned long)(kernel_ip >> 24));
+}
+
+static void on_connect(int value, QOSAL_UINT8 dev, QOSAL_UINT8 *bssid, QOSAL_BOOL bss_conn)
+{
+    (void)dev;
+    (void)bssid;
+    (void)bss_conn;
+    associated = (value == A_TRUE);
+}
+
+/* ---- Joining ---- */
+
+static bool module_start(void)
+{
+    if (ATHEROS_WIFI_IF.INIT(&wifiDev) != A_OK) {
+        return false;
+    }
+    ATH_VERSION v;
+    ATH_IOCTL_PARAM_STRUCT p = {.cmd_id = ATH_GET_VERSION, .data = &v, .length = sizeof v};
+    if (custom_qapi(0, ATH_GET_VERSION, &p) == A_OK) {
+        board_log("Wi-Fi: QCA4002 firmware %lu.%lu.%lu.%lu (target 0x%08lx, host driver %lu.%lu.%lu.%lu)",
+                  (unsigned long)(v.wlan_ver >> 28), (unsigned long)((v.wlan_ver >> 24) & 15U),
+                  (unsigned long)((v.wlan_ver >> 16) & 255U), (unsigned long)(v.wlan_ver & 0xFFFFU),
+                  (unsigned long)v.target_ver, (unsigned long)(v.host_ver >> 28),
+                  (unsigned long)((v.host_ver >> 24) & 15U), (unsigned long)((v.host_ver >> 16) & 255U),
+                  (unsigned long)(v.host_ver & 0xFFFFU));
+    }
+    memcpy(mac, wifiDev.ADDRESS, sizeof mac);
+    board_log("Wi-Fi: MAC %02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    return true;
+}
+
+static void scan_and_log(void)
+{
+    QCOM_BSS_SCAN_INFO *list = NULL;
+    QOSAL_INT16 count = 0;
+    qcom_set_scan(0, NULL);
+    if (qcom_get_scan(0, &list, &count) != A_OK || list == NULL) {
+        board_log("Wi-Fi: scan failed");
+        return;
+    }
+    board_log("Wi-Fi: %d networks in range", (int)count);
+    for (int i = 0; i < count && i < 12; i++) {
+        char name[33];
+        const unsigned len = list[i].ssid_len < 32U ? list[i].ssid_len : 32U;
+        memcpy(name, list[i].ssid, len);
+        name[len] = '\0';
+        board_log("Wi-Fi:   %-32s channel %u, signal %u", name, (unsigned)list[i].channel, (unsigned)list[i].rssi);
+    }
+}
+
+static bool join(void)
+{
+    associated = false;
+    qcom_set_connect_callback(0, (void *)on_connect);
+    qcom_op_set_mode(0, QCOM_WLAN_DEV_MODE_STATION);
+    if (cfg.password[0] != '\0') {
+        qcom_sec_set_auth_mode(0, WLAN_AUTH_WPA2_PSK);
+        qcom_sec_set_encrypt_mode(0, WLAN_CRYPT_AES_CRYPT);
+        qcom_sec_set_passphrase(0, cfg.password);
+    } else {
+        qcom_sec_set_auth_mode(0, WLAN_AUTH_NONE);
+        qcom_sec_set_encrypt_mode(0, WLAN_CRYPT_NONE);
+    }
+    qcom_set_ssid(0, cfg.ssid);
+    if (qcom_commit(0) != A_OK) {
+        board_log("Wi-Fi: joining \"%s\" was refused by the module", cfg.ssid);
+        return false;
+    }
+    const uint32_t start = board_ms();
+    while (!associated && board_ms() - start < JOIN_TIMEOUT_MS) {
+        vTaskDelay(100);
+    }
+    if (!associated) {
+        board_log("Wi-Fi: \"%s\" did not accept the board (name or password wrong, or out of range)", cfg.ssid);
+        return false;
+    }
+    board_log("Wi-Fi: joined \"%s\"", cfg.ssid);
+    return true;
+}
+
+static bool get_address(void)
+{
+    QOSAL_UINT32 ip = 0, mask = 0, gw = 0;
+    if (cfg.dhcp) {
+        qcom_ipconfig(0, IPCFG_DHCP, &ip, &mask, &gw);
+        const uint32_t start = board_ms();
+        do {
+            vTaskDelay(250);
+            ip = 0;
+            qcom_ipconfig(0, IPCFG_QUERY, &ip, &mask, &gw);
+        } while (ip == 0 && board_ms() - start < DHCP_TIMEOUT_MS && associated);
+    } else {
+        ip = to_module(cfg.ip);
+        mask = to_module(cfg.mask);
+        gw = to_module(cfg.gateway);
+        qcom_ipconfig(0, IPCFG_STATIC, &ip, &mask, &gw);
+    }
+    if (ip == 0) {
+        board_log("Wi-Fi: no address from DHCP");
+        return false;
+    }
+    my_ip = from_module(ip);
+    my_mask = from_module(mask);
+    my_gateway = from_module(gw);
+    log_ip("address", my_ip);
+    qcom_dnsc_enable(1);
+    if (!cfg.dhcp && cfg.dns != 0U) {
+        uint32_t d = to_module(cfg.dns);
+        qcom_dnsc_add_server_address((QOSAL_UINT8 *)&d, ATH_AF_INET);
+    }
+    qcom_sntp_srvr_addr(0, "pool.ntp.org");
+    qcom_enable_sntp_client(1);
+    return true;
+}
+
+static void update_clock(void)
+{
+    tSntpTM t = {0};
+    qcom_sntp_get_time_of_day(0, &t);
+    if (t.tv_sec > 1600000000UL) { /* set (after 2020) */
+        const bool first = time_base_s == 0U;
+        time_base_s = t.tv_sec;
+        time_base_ms = board_ms();
+        if (first) {
+            board_log("Wi-Fi: network clock set (%lu)", (unsigned long)t.tv_sec);
+        }
+    }
+}
+
+/* ---- Sockets (wifi task) ---- */
+
+static uint32_t rx_used(const sock_t *s) { return s->rx_head - s->rx_tail; }
+static uint32_t tx_used(const sock_t *s) { return s->tx_head - s->tx_tail; }
+
+static void sock_release(sock_t *s)
+{
+    if (s->ssl != NULL) {
+        qcom_SSL_shutdown(s->ssl);
+        s->ssl = NULL;
+    }
+    if (s->ctx != NULL) {
+        qcom_SSL_ctx_free(s->ctx);
+        s->ctx = NULL;
+    }
+    if (s->fd > 0) {
+        qcom_socket_close(s->fd);
+        s->fd = 0;
+    }
+}
+
+static bool start_tls(sock_t *s)
+{
+    s->ctx = qcom_SSL_ctx_new(SSL_CLIENT, SSL_INBUF, SSL_OUTBUF, 0);
+    if (s->ctx == NULL || (s->ssl = qcom_SSL_new(s->ctx)) == NULL) {
+        board_log("Wi-Fi: TLS: the module has no room for another connection");
+        return false;
+    }
+    SSL_CONFIG c;
+    memset(&c, 0, sizeof c);
+    c.protocol = SSL_PROTOCOL_TLS_1_2;
+    static const uint16_t ciphers[SSL_CIPHERSUITE_LIST_DEPTH] = {
+        TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+        TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+        TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256, TLS_RSA_WITH_AES_128_GCM_SHA256,
+        TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA, TLS_RSA_WITH_AES_128_CBC_SHA,
+    };
+    memcpy(c.cipher, ciphers, sizeof ciphers);
+    /* No root certificates are loaded yet: the connection is encrypted but the server is not
+     * checked. The host name still goes out (SNI) so shared servers pick the right site. */
+    c.verify.domain = 0;
+    c.verify.timeValidity = 0;
+    c.verify.sendAlert = 0;
+    snprintf(c.matchName, sizeof c.matchName, "%s", s->host);
+    if (qcom_SSL_configure(s->ssl, &c) < ESSL_OK || qcom_SSL_set_fd(s->ssl, (QOSAL_UINT32)s->fd) < ESSL_OK) {
+        board_log("Wi-Fi: TLS: the module refused the settings");
+        return false;
+    }
+    const QOSAL_INT32 r = qcom_SSL_connect(s->ssl);
+    /* ESSL_TRUST_* (-32 .. -36) mean the handshake is done and say what was checked. */
+    if (r != ESSL_OK && !(r <= ESSL_TRUST_CertCnTime && r >= ESSL_TRUST_None)) {
+        board_log("Wi-Fi: TLS handshake with %s failed (%ld)", s->host, (long)r);
+        return false;
+    }
+    return true;
+}
+
+static void sock_connect(sock_t *s)
+{
+    uint32_t ip = 0;
+    if (!dotted(s->host, &ip)) {
+        if (qcom_dnsc_get_host_by_name(s->host, (QOSAL_UINT32 *)&ip) != A_OK || ip == 0U) {
+            board_log("Wi-Fi: no address for %s", s->host);
+            s->state = S_FAILED;
+            return;
+        }
+    }
+    s->fd = qcom_socket(ATH_AF_INET, SOCK_STREAM_TYPE, 0);
+    if (s->fd <= 0) {
+        s->fd = 0;
+        board_log("Wi-Fi: no socket free in the module");
+        s->state = S_FAILED;
+        return;
+    }
+    SOCKADDR_T a = {.sin_port = s->port, .sin_family = ATH_AF_INET, .sin_addr = ip};
+    if (qcom_connect(s->fd, (struct sockaddr *)&a, sizeof a) != A_OK) {
+        board_log("Wi-Fi: %s:%u did not answer", s->host, (unsigned)s->port);
+        sock_release(s);
+        s->state = S_FAILED;
+        return;
+    }
+    if (s->tls && !start_tls(s)) {
+        sock_release(s);
+        s->state = S_FAILED;
+        return;
+    }
+    board_log("Wi-Fi: connected to %s:%u%s", s->host, (unsigned)s->port, s->tls ? " (TLS)" : "");
+    s->state = S_CONNECTED;
+}
+
+/* Moves what is waiting each way; true if anything moved. */
+static bool sock_service(sock_t *s)
+{
+    bool moved = false;
+    /* send */
+    while (tx_used(s) > 0U) {
+        const uint32_t at = s->tx_tail & (TX_RING - 1U);
+        uint32_t n = tx_used(s);
+        if (n > TX_RING - at) {
+            n = TX_RING - at;
+        }
+        const int sent = s->ssl != NULL ? qcom_SSL_write(s->ssl, s->tx + at, (QOSAL_INT32)n)
+                                        : qcom_send(s->fd, (char *)s->tx + at, (int)n, 0);
+        if (sent <= 0) {
+            break;
+        }
+        s->tx_tail += (uint32_t)sent;
+        moved = true;
+    }
+    /* receive */
+    uint32_t room = RX_RING - rx_used(s);
+    if (room == 0U) {
+        return moved;
+    }
+    const QOSAL_INT32 ready = t_select(&wifiDev, (QOSAL_UINT32)s->fd, 1);
+    if (ready == A_SOCK_INVALID) {
+        s->state = S_CLOSED; /* the other side closed; what was received stays readable */
+        return true;
+    }
+    if (ready != A_OK) {
+        return moved;
+    }
+    const uint32_t at = s->rx_head & (RX_RING - 1U);
+    if (room > RX_RING - at) {
+        room = RX_RING - at; /* to the end of the ring; the rest comes next time */
+    }
+    void *data = NULL;
+    const int got = s->ssl != NULL ? qcom_SSL_read(s->ssl, &data, (QOSAL_INT32)room)
+                                   : qcom_recv(s->fd, (char **)&data, (int)room, 0);
+    if (got > 0 && data != NULL) {
+        memcpy(s->rx + at, data, (uint32_t)got);
+        s->rx_head += (uint32_t)got;
+        moved = true;
+    } else if (got < 0) {
+        s->state = S_CLOSED;
+        moved = true;
+    }
+    if (data != NULL) {
+        zero_copy_free(data);
+    }
+    return moved;
+}
+
+static void wifi_task(void *arg)
+{
+    (void)arg;
+    if (!module_start()) {
+        board_log("Wi-Fi: the GT202 module does not answer on SPI");
+        state = W_NO_MODULE;
+        vTaskSuspend(NULL);
+    }
+    scan_and_log();
+    uint32_t last_clock = 0;
+    for (;;) {
+        if (state != W_READY || !associated) {
+            state = W_JOINING;
+            my_ip = 0;
+            if (!join()) {
+                vTaskDelay(5000);
+                continue;
+            }
+            state = W_LINK;
+            if (!get_address()) {
+                vTaskDelay(2000);
+                continue;
+            }
+            state = W_READY;
+        }
+        if (board_ms() - last_clock > (time_base_s == 0U ? 2000U : 3600000U)) {
+            last_clock = board_ms();
+            update_clock();
+        }
+        bool busy = false;
+        for (uint32_t i = 0; i < SOCKETS; i++) {
+            sock_t *s = &socks[i];
+            switch (s->state) {
+            case S_OPEN:
+                s->state = S_CONNECTING;
+                sock_connect(s);
+                busy = true;
+                break;
+            case S_CONNECTED:
+                busy |= sock_service(s);
+                break;
+            case S_CLOSING:
+                sock_release(s);
+                s->state = S_FREE;
+                break;
+            default:
+                break;
+            }
+        }
+        if (!busy) {
+            (void)ulTaskNotifyTake(pdTRUE, 5); /* port_sock wakes it sooner */
+        }
+    }
+}
+
+/* ---- Start ---- */
+
+static bool wifi_start(void)
+{
+    if (state != W_OFF) {
+        return true;
+    }
+    socks = calloc(SOCKETS, sizeof(sock_t));
+    task_stack = malloc(6144);
+    poll_stack = malloc(1024);
+    if (socks == NULL || task_stack == NULL || poll_stack == NULL) {
+        board_log("Wi-Fi: not enough memory to start");
+        return false;
+    }
+    for (uint32_t i = 0; i < SOCKETS; i++) {
+        socks[i].rx = malloc(RX_RING);
+        socks[i].tx = malloc(TX_RING);
+        if (socks[i].rx == NULL || socks[i].tx == NULL) {
+            board_log("Wi-Fi: not enough memory to start");
+            return false;
+        }
+    }
+    board_pins_begin();
+    board_pin_input(PIN_WIFI_INT, true);
+    board_pins_end();
+    state = W_STARTING;
+    board_log("Wi-Fi: starting the GT202 module");
+    (void)xTaskCreateStatic(poll_interrupt, "wifi-int", 1024 / sizeof(StackType_t), NULL,
+                            configMAX_PRIORITIES - 1U, poll_stack, &poll_tcb);
+    task = xTaskCreateStatic(wifi_task, "wifi", 6144 / sizeof(StackType_t), NULL, 2, task_stack, &task_tcb);
+    return true;
+}
+
+/* ---- Driver interface ---- */
+
+void wifi_configure(const char *ssid, const char *password)
+{
+    memset(cfg.ssid, 0, sizeof cfg.ssid);
+    memset(cfg.password, 0, sizeof cfg.password);
+    strncpy(cfg.ssid, ssid != NULL ? ssid : "", sizeof cfg.ssid - 1U);
+    strncpy(cfg.password, password != NULL ? password : "", sizeof cfg.password - 1U);
+    cfg.configured = cfg.ssid[0] != '\0';
+}
+
+void wifi_configure_address(bool dhcp, uint32_t ip, uint32_t mask, uint32_t gateway, uint32_t dns)
+{
+    cfg.dhcp = dhcp;
+    cfg.ip = ip;
+    cfg.mask = mask;
+    cfg.gateway = gateway;
+    cfg.dns = dns;
+}
+
+bool wifi_enabled(void) { return cfg.configured; }
+
+bool wifi_status(port_net_t *out)
+{
+    if (!cfg.configured || !wifi_start() || state == W_NO_MODULE) {
+        return false;
+    }
+    memset(out, 0, sizeof *out);
+    memcpy(out->mac, mac, sizeof mac);
+    if (state == W_READY && associated) {
+        out->state = PORT_NET_READY;
+        out->ip = my_ip;
+        out->mask = my_mask;
+        out->gateway = my_gateway;
+    } else {
+        out->state = (state == W_LINK && associated) ? PORT_NET_LINK : PORT_NET_NO_LINK;
+    }
+    if (out->state != PORT_NET_NO_LINK) {
+        out->speed_mbit = 54;
+        out->full = false;
+    }
+    return true;
+}
+
+uint32_t wifi_time(void)
+{
+    return time_base_s == 0U ? 0U : time_base_s + (board_ms() - time_base_ms) / 1000U;
+}
+
+int32_t wifi_sock(uint32_t op, int32_t handle, void *buf, uint32_t len, uint32_t arg)
+{
+    if (socks == NULL || state != W_READY) {
+        return PORT_SOCK_ERR;
+    }
+    if (op == PORT_SOCK_OPEN || op == WIFI_SOCK_OPEN_TLS) {
+        if (buf == NULL || len == 0U || len >= HOST_MAX || arg == 0U || arg > 65535U) {
+            return PORT_SOCK_ERR;
+        }
+        for (uint32_t i = 0; i < SOCKETS; i++) {
+            sock_t *s = &socks[i];
+            if (s->state == S_FREE) {
+                memcpy(s->host, buf, len);
+                s->host[len] = '\0';
+                s->port = (uint16_t)arg;
+                s->tls = op == WIFI_SOCK_OPEN_TLS;
+                s->rx_head = s->rx_tail = s->tx_head = s->tx_tail = 0;
+                s->state = S_OPEN;
+                xTaskNotifyGive(task);
+                return (int32_t)i;
+            }
+        }
+        return PORT_SOCK_ERR;
+    }
+    if (handle < 0 || (uint32_t)handle >= SOCKETS) {
+        return PORT_SOCK_ERR;
+    }
+    sock_t *s = &socks[handle];
+    switch (op) {
+    case PORT_SOCK_STATE:
+        switch (s->state) {
+        case S_OPEN:
+        case S_CONNECTING:
+            return PORT_SOCK_CONNECTING;
+        case S_CONNECTED:
+            return PORT_SOCK_CONNECTED;
+        case S_CLOSED:
+            return PORT_SOCK_CLOSED;
+        default:
+            return PORT_SOCK_FAILED;
+        }
+    case PORT_SOCK_SEND: {
+        if (s->state != S_CONNECTED || buf == NULL) {
+            return s->state == S_CONNECTING || s->state == S_OPEN ? 0 : PORT_SOCK_ERR;
+        }
+        uint32_t n = TX_RING - tx_used(s);
+        if (n > len) {
+            n = len;
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            s->tx[(s->tx_head + i) & (TX_RING - 1U)] = ((const uint8_t *)buf)[i];
+        }
+        __asm volatile("dmb" ::: "memory");
+        s->tx_head += n;
+        xTaskNotifyGive(task);
+        return (int32_t)n;
+    }
+    case PORT_SOCK_RECV: {
+        if (buf == NULL) {
+            return PORT_SOCK_ERR;
+        }
+        uint32_t n = rx_used(s);
+        if (n > len) {
+            n = len;
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            ((uint8_t *)buf)[i] = s->rx[(s->rx_tail + i) & (RX_RING - 1U)];
+        }
+        __asm volatile("dmb" ::: "memory");
+        s->rx_tail += n;
+        if (n == 0U && (s->state == S_FAILED)) {
+            return PORT_SOCK_ERR;
+        }
+        return (int32_t)n;
+    }
+    case PORT_SOCK_CLOSE:
+        if (s->state != S_FREE) {
+            s->state = S_CLOSING;
+            xTaskNotifyGive(task);
+        }
+        return 0;
+    default:
+        return PORT_SOCK_ERR;
+    }
+}

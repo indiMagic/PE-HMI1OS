@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #define KG_API_MAJOR 0
-#define KG_API_MINOR 11
+#define KG_API_MINOR 12
 
 /* Native ARM ABI: "svc #KG_SVC", call number in r12, arguments in r0-r3, result in r0. */
 #define KG_SVC 0x4B
@@ -302,6 +302,7 @@ int32_t kg_net_status(kg_net_t *out);
 #define KG_SOCK_RECV 3
 #define KG_SOCK_CLOSE 4
 #define KG_SOCK_TIME 5 /* seconds since 1970, or 0 while the clock is not set */
+#define KG_SOCK_OPEN_TLS 6 /* since 0.12: like KG_SOCK_OPEN, encrypted with TLS (https); -1 without TLS */
 #define KG_SOCK_CONNECTING 0
 #define KG_SOCK_CONNECTED 1
 #define KG_SOCK_CLOSED 2 /* the other side closed; read what is left */

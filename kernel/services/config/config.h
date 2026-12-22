@@ -26,6 +26,8 @@ typedef struct {
     bool loopback[CONFIG_DRIVERS];  /* the driver hears itself, to test it without wires */
     bool dhcp;                      /* [ethernet] dhcp: the address comes from the router (default) */
     uint32_t ip, mask, gateway, dns; /* [ethernet] fixed address, first number in the lowest byte */
+    char ssid[33];                  /* [wifi] ssid: the network to join; empty: no Wi-Fi */
+    char password[65];              /* [wifi] password (WPA2); empty for an open network */
 } config_t;
 
 typedef void (*config_warn_fn)(const char *line);
