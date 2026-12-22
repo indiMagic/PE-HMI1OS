@@ -70,14 +70,18 @@ static void glcdc_start(void)
 
     GLCDC_OUT_SET = 0;                          /* parallel RGB888 */
     GLCDC_OUT_CLKPHASE = 0;
+    /* TCON (manual 58.2.50 to 58.2.55). The board wires TCON0 = HSYNC (P3_15), TCON1 = VSYNC (P3_14),
+     * TCON2 = DE (P3_13). STVA2 drives pin TCON0, STVB2 pin TCON1, STHA2 pin TCON2 (SEL: 0 STVA,
+     * 2 STHA, 7 DE). DE is the AND of STVB and STHB, so those two give the active window; positions
+     * are counted from the sync position of BG_SYNC (line 1, pixel 1). */
     GLCDC_TCON_TIM = 0;
-    GLCDC_TCON_STVA1 = V_SYNC;                  /* VSYNC: no delay, 10 lines */
-    GLCDC_TCON_STVA2 = (1UL << 4) | 2U;         /* inverted (active low); TCON0 pin shows STHA */
-    GLCDC_TCON_STVB1 = 0;
-    GLCDC_TCON_STVB2 = 0;                       /* TCON1 pin shows STVA */
-    GLCDC_TCON_STHA1 = H_SYNC;                  /* HSYNC: no delay, 20 pixels */
-    GLCDC_TCON_STHA2 = (1UL << 4) | 7U;         /* inverted; TCON2 pin shows DE */
-    GLCDC_TCON_STHB1 = 0;
+    GLCDC_TCON_STVA1 = V_SYNC;                          /* VSYNC: no delay, 10 lines */
+    GLCDC_TCON_STHA1 = H_SYNC;                          /* HSYNC: no delay, 20 pixels */
+    GLCDC_TCON_STVB1 = ((V_SYNC + V_BACK - 1U) << 16) | HEIGHT; /* DE rows */
+    GLCDC_TCON_STHB1 = ((H_SYNC + H_BACK - 1U) << 16) | WIDTH;  /* DE columns */
+    GLCDC_TCON_STVA2 = (1UL << 4) | 2U;                 /* pin TCON0: STHA, active low */
+    GLCDC_TCON_STVB2 = (1UL << 4) | 0U;                 /* pin TCON1: STVA, active low */
+    GLCDC_TCON_STHA2 = 7U;                              /* pin TCON2: DE, active high */
     GLCDC_TCON_STHB2 = 0;
     GLCDC_TCON_DE = 0;                          /* DE active high */
 
