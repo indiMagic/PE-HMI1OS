@@ -26,3 +26,5 @@ __pycache__/
 
 # Built PC tools
 tools/bin/
+build/
+*.bin

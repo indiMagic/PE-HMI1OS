@@ -31,3 +31,15 @@ Renesas Synergy PE-HMI1 v2.0: S7G2 (Cortex-M4F 240 MHz, MPU, 4 MB code flash, 64
 - Register reference: `S7G2 Microcontroller Group User's Manual, Rev 1.50` (`r01um0001eu0150-synergy-s7g2.pdf`, 2140 pages) and the datasheet `r01ds0262eu0150-synergy-s7g2.pdf`, both in `Downloads/PE-HMI1-v20-Design-Files` (not in the repository). Board manual: `s7g2-hmi-product-example-pe-hmi1-users-manual.pdf` in the same folder. Look up each register in the manual; note the manual section in the driver's comment.
 - Do not write the board's internal flash without asking (it holds Renesas's demo; keep a backup first). Boot switch: S3 position 6 off = boot from flash. Debug: J-Link Lite on J12 (SWD P1_8/P3_0), board power off while plugging it.
 - Commit messages start with the requirement IDs or `PORT:`.
+
+## Commands
+
+- Build: in `hardware/pe-hmi1`: `cmake --preset release`, then `cmake --build --preset release` (arm-none-eabi-gcc).
+  Output: `build/release/embrinos.elf` and `embrinos.bin`.
+- Load: `hardware/pe-hmi1/flash.ps1 [-Build] [-Yes]` (SEGGER J-Link; backs up the board first; writes only with `-Yes`).
+- Log: RS-232 connector, 115200 8N1: `hardware/pe-hmi1/monitor.ps1 -Port COMx`.
+
+## Current milestone
+
+Boot, clock, SDRAM, display, touch and the kernel are written and build; none of it has run on the
+board yet. Next: first run and log, then the eMMC Pod store (see `hardware/pe-hmi1/README.md`).
