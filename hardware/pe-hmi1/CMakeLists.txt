@@ -16,6 +16,7 @@ add_executable(embrinos
     src/emmc.c
     src/store.c
     src/usbh.c
+    src/fastmem.c
     src/port_s7g2.c
     ${K}/supervisor.c
     ${K}/pod_image.c
