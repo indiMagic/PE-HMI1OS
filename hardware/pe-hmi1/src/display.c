@@ -1,4 +1,4 @@
-/* Display: the 7" 800 x 480 panel on the GLCDC (manual chapter 58), and the FT5302 touch
+﻿/* Display: the 7" 800 x 480 panel on the GLCDC (manual chapter 58), and the FT5302 touch
  * controller on I2C1 pins, driven bit by bit so a stuck bus can always be cleared. */
 #include <string.h>
 
@@ -256,10 +256,25 @@ static bool touch_read(uint8_t reg, uint8_t *out, unsigned count)
     return ok;
 }
 
+static bool touch_write(uint8_t reg, uint8_t value)
+{
+    i2c_start();
+    const bool ok = i2c_write((uint8_t)(TOUCH_ADDR << 1)) && i2c_write(reg) && i2c_write(value);
+    i2c_stop();
+    return ok;
+}
+
+/* The controller's interrupt output (P0_8, open drain, pulled up on the board). In polling mode
+ * (ID_G_MODE 0xA4 = 0) it stays low exactly while a finger is on the glass. */
+#define PIN_TOUCH_INT PIN(0, 8)
+
 bool port_touch_init(void)
 {
     uint8_t status[1];
 
+    /* The controller measures the empty screen just after its reset. The backlight booster has just
+     * started and is still settling; resetting the controller then leaves it with a false touch. */
+    board_delay_ms(500);
     board_pins_begin();
     /* Both lines are released (input) and driven low by switching to output with PODR = 0. */
     board_pin_input(PIN_TOUCH_SCL, false);
@@ -271,6 +286,14 @@ bool port_touch_init(void)
     board_pins_end();
     board_delay_ms(250);                         /* the controller needs about 200 ms to start */
     i2c_clear();
+    board_pins_begin();
+    board_pin_input(PIN_TOUCH_INT, true);
+    board_pins_end();
+    /* Polling mode: the position registers keep the last touch after the finger has gone, so
+     * only the interrupt line says whether something touches now. */
+    if (!touch_write(0xA4, 0)) {
+        return false;
+    }
     return touch_read(0x02, status, 1);
 }
 
@@ -281,6 +304,9 @@ bool port_touch_state(uint16_t *x, uint16_t *y)
 {
     uint8_t d[5];
 
+    if (board_pin_read(PIN_TOUCH_INT)) { /* high: nothing touches */
+        return false;
+    }
     if (!touch_read(0x02, d, sizeof d)) {
         i2c_clear();
         return false;
