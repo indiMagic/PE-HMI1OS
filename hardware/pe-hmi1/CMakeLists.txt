@@ -46,7 +46,11 @@ set(QCA_SOURCES
     ${QCA}/custom_src/stack_custom/cust_api_stack_txrx.c
     ${T}/qca400x/port/dns/qcom_dns.c
 )
-set(WIFI_SOURCES src/wifi/wifi.c src/wifi/spi_rspi.c src/wifi/cmsis_os2.c)
+set(WIFI_SOURCES src/wifi/wifi.c src/wifi/spi_rspi.c src/wifi/cmsis_os2.c src/wifi/tls.c)
+
+# Mbed TLS (Apache-2.0, unmodified) for https: the module's own TLS does not answer. Every library
+# file is built; the configuration (src/wifi/tls_config.h) leaves out what is not used.
+file(GLOB MBEDTLS_SOURCES ${T}/mbedtls/library/*.c)
 add_executable(embrinos
     src/startup.c
     src/main.c
@@ -64,6 +68,7 @@ add_executable(embrinos
     src/heap.c
     ${WIFI_SOURCES}
     ${QCA_SOURCES}
+    ${MBEDTLS_SOURCES}
     ${K}/supervisor.c
     ${K}/pod_image.c
     ${K}/pod_stream.c
@@ -126,6 +131,12 @@ set_source_files_properties(${QCA_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-Os;-W
 set(QCA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/src/wifi ${QCA} ${QCA}/include ${QCA}/include/AR6002 ${QCA}/common_src/include
     ${QCA}/common_src/hcd ${QCA}/common_src/stack_common ${QCA}/common_src/wmi ${QCA}/custom_src/include
     ${QCA}/custom_src/stack_custom ${T}/qca400x/port)
+set_source_files_properties(${MBEDTLS_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-Os")
+foreach(f ${MBEDTLS_SOURCES} src/wifi/tls.c)
+    set_property(SOURCE ${f} APPEND PROPERTY INCLUDE_DIRECTORIES ${T}/mbedtls/include ${T}/mbedtls/library
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/wifi)
+    set_property(SOURCE ${f} APPEND PROPERTY COMPILE_DEFINITIONS MBEDTLS_CONFIG_FILE="tls_config.h")
+endforeach()
 foreach(f ${QCA_SOURCES} ${WIFI_SOURCES})
     set_property(SOURCE ${f} APPEND PROPERTY INCLUDE_DIRECTORIES ${QCA_INCLUDES})
     set_property(SOURCE ${f} APPEND PROPERTY COMPILE_DEFINITIONS RTE_CMSIS_RTOS2)

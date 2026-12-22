@@ -17,8 +17,10 @@
 #include "task.h"
 
 #include "board.h"
+#include "cm4.h"
 #include "embrin/port.h"
 #include "wifi.h"
+#include "tls.h"
 
 #include <a_config.h>
 #include <a_types.h>
@@ -33,15 +35,13 @@
 #define PIN_WIFI_INT PIN(0, 1)
 
 #define SOCKETS 3U          /* the module offers 4; DNS and SNTP run inside it */
-#define RX_RING 16384U      /* per socket, a power of 2 */
+#define RX_RING 8192U       /* per socket, a power of 2 */
 #define TX_RING 2048U       /* per socket, a power of 2 */
 #define HOST_MAX 64U
 #define JOIN_TIMEOUT_MS 12000U
 #define RETRY_MS 5000U
 #define MAX_FOUND 16U
 #define DHCP_TIMEOUT_MS 20000U
-#define SSL_INBUF 16384
-#define SSL_OUTBUF 3500
 
 /* The QCA400x driver's device: its "MAC" interface reaches this through Custom_Api_GetDriverCxt. */
 QCA400x_WiFi wifiDev;
@@ -52,14 +52,15 @@ typedef enum { S_FREE, S_OPEN, S_CONNECTING, S_CONNECTED, S_CLOSED, S_FAILED, S_
 
 typedef struct {
     volatile sock_state_t state;
+    volatile bool close_req; /* the Pod closed it, or ended: the wifi task frees it */
     bool tls;
     char host[HOST_MAX];
     uint16_t port;
     int fd;           /* the module's socket; 0 when none */
-    SSL_CTX *ctx;
-    SSL *ssl;
+    bool tls_on;      /* the TLS of tls.c runs on this socket */
     uint8_t *rx, *tx; /* rings; heads and tails only grow */
     volatile uint32_t rx_head, rx_tail, tx_head, tx_tail;
+    uint32_t rx_mark; /* rx_head at the last rate log */
 } sock_t;
 
 /* W_IDLE: running, no network chosen. W_SEARCHING: the chosen network was not in the last scan.
@@ -105,9 +106,17 @@ static void poll_interrupt(void *arg)
 {
     (void)arg;
     bool was_low = false;
+    uint32_t signalled = 0;
     for (;;) {
         const bool low = !board_pin_read(PIN_WIFI_INT);
-        if (low && !was_low) {
+        /* A new request from the module can come while the line is still low from the last one:
+         * then there is no new edge. So while it stays low the driver is told again every 4 ms
+         * (it reads the module's status each time; a needless call does no harm). */
+        if (low && (!was_low || board_ms() - signalled >= 4U)) {
+            if (!was_low) {
+                wifi_entropy(DWT_CYCCNT); /* when packets arrive: timing for the random generator */
+            }
+            signalled = board_ms();
             WiFi_QCA400x_Pin_INTR_cb(&wifiDev);
         }
         was_low = low;
@@ -356,6 +365,24 @@ static bool get_address(void)
     return true;
 }
 
+/* A check of the connection, written to the log: ping the router and a server on the Internet
+ * (by number, then by name through DNS). */
+static void check_connection(void)
+{
+    uint32_t t = board_ms();
+    const bool router = qcom_ping(to_module(my_gateway), 32) == A_OK;
+    board_log("Wi-Fi: ping router %s (%lu ms)", router ? "answered" : "no answer", (unsigned long)(board_ms() - t));
+    t = board_ms();
+    const bool net = qcom_ping((8U << 24) | (8U << 16) | (8U << 8) | 8U, 32) == A_OK;
+    board_log("Wi-Fi: ping 8.8.8.8 %s (%lu ms)", net ? "answered" : "no answer", (unsigned long)(board_ms() - t));
+    uint32_t ip = 0;
+    t = board_ms();
+    const bool dns = qcom_dnsc_get_host_by_name("example.com", (QOSAL_UINT32 *)&ip) == A_OK && ip != 0U;
+    board_log("Wi-Fi: DNS example.com %s %lu.%lu.%lu.%lu (%lu ms)", dns ? "->" : "failed", (unsigned long)(ip >> 24),
+              (unsigned long)((ip >> 16) & 255U), (unsigned long)((ip >> 8) & 255U), (unsigned long)(ip & 255U),
+              (unsigned long)(board_ms() - t));
+}
+
 static void update_clock(void)
 {
     tSntpTM t = {0};
@@ -377,13 +404,9 @@ static uint32_t tx_used(const sock_t *s) { return s->tx_head - s->tx_tail; }
 
 static void sock_release(sock_t *s)
 {
-    if (s->ssl != NULL) {
-        qcom_SSL_shutdown(s->ssl);
-        s->ssl = NULL;
-    }
-    if (s->ctx != NULL) {
-        qcom_SSL_ctx_free(s->ctx);
-        s->ctx = NULL;
+    if (s->tls_on) {
+        tls_close();
+        s->tls_on = false;
     }
     if (s->fd > 0) {
         qcom_socket_close(s->fd);
@@ -401,42 +424,6 @@ static void sockets_drop(void)
             s->state = s->state == S_CLOSING ? S_FREE : S_FAILED;
         }
     }
-}
-
-static bool start_tls(sock_t *s)
-{
-    s->ctx = qcom_SSL_ctx_new(SSL_CLIENT, SSL_INBUF, SSL_OUTBUF, 0);
-    if (s->ctx == NULL || (s->ssl = qcom_SSL_new(s->ctx)) == NULL) {
-        board_log("Wi-Fi: TLS: the module has no room for another connection");
-        return false;
-    }
-    SSL_CONFIG c;
-    memset(&c, 0, sizeof c);
-    c.protocol = SSL_PROTOCOL_TLS_1_2;
-    static const uint16_t ciphers[SSL_CIPHERSUITE_LIST_DEPTH] = {
-        TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-        TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-        TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256, TLS_RSA_WITH_AES_128_GCM_SHA256,
-        TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA, TLS_RSA_WITH_AES_128_CBC_SHA,
-    };
-    memcpy(c.cipher, ciphers, sizeof ciphers);
-    /* No root certificates are loaded yet: the connection is encrypted but the server is not
-     * checked. The host name still goes out (SNI) so shared servers pick the right site. */
-    c.verify.domain = 0;
-    c.verify.timeValidity = 0;
-    c.verify.sendAlert = 0;
-    snprintf(c.matchName, sizeof c.matchName, "%s", s->host);
-    if (qcom_SSL_configure(s->ssl, &c) < ESSL_OK || qcom_SSL_set_fd(s->ssl, (QOSAL_UINT32)s->fd) < ESSL_OK) {
-        board_log("Wi-Fi: TLS: the module refused the settings");
-        return false;
-    }
-    const QOSAL_INT32 r = qcom_SSL_connect(s->ssl);
-    /* ESSL_TRUST_* (-32 .. -36) mean the handshake is done and say what was checked. */
-    if (r != ESSL_OK && !(r <= ESSL_TRUST_CertCnTime && r >= ESSL_TRUST_None)) {
-        board_log("Wi-Fi: TLS handshake with %s failed (%ld)", s->host, (long)r);
-        return false;
-    }
-    return true;
 }
 
 static void sock_connect(sock_t *s)
@@ -463,7 +450,16 @@ static void sock_connect(sock_t *s)
         s->state = S_FAILED;
         return;
     }
-    if (s->tls && !start_tls(s)) {
+    if (s->tls && tls_busy()) {
+        board_log("Wi-Fi: only one https connection at a time");
+        sock_release(s);
+        s->state = S_FAILED;
+        return;
+    }
+    if (s->tls) {
+        s->tls_on = tls_open(s->host, s->fd);
+    }
+    if (s->tls && !s->tls_on) {
         sock_release(s);
         s->state = S_FAILED;
         return;
@@ -483,8 +479,23 @@ static bool sock_service(sock_t *s)
         if (n > TX_RING - at) {
             n = TX_RING - at;
         }
-        const int sent = s->ssl != NULL ? qcom_SSL_write(s->ssl, s->tx + at, (QOSAL_INT32)n)
-                                        : qcom_send(s->fd, (char *)s->tx + at, (int)n, 0);
+        if (n > 1400U) {
+            n = 1400U; /* one TCP segment */
+        }
+        /* The driver sends only from its own buffers (room for its header in front): copy into
+         * one, send (this waits until it is out) and give it back. */
+        int sent;
+        if (s->tls_on) {
+            sent = tls_write(s->tx + at, n); /* tls.c sends through the driver's buffers itself */
+        } else {
+            uint8_t *out = custom_alloc(n);
+            if (out == NULL) {
+                break;
+            }
+            memcpy(out, s->tx + at, n);
+            sent = qcom_send(s->fd, (char *)out, (int)n, 0);
+            custom_free(out);
+        }
         if (sent <= 0) {
             break;
         }
@@ -494,6 +505,22 @@ static bool sock_service(sock_t *s)
     /* receive */
     uint32_t room = RX_RING - rx_used(s);
     if (room == 0U) {
+        return moved;
+    }
+    if (s->tls_on) { /* tls.c looks at the socket itself and may have data waiting already */
+        const uint32_t at = s->rx_head & (RX_RING - 1U);
+        if (room > RX_RING - at) {
+            room = RX_RING - at;
+        }
+        const int got = tls_read(s->rx + at, room);
+        if (got > 0) {
+            s->rx_head += (uint32_t)got;
+            return true;
+        }
+        if (got < 0) {
+            s->state = S_CLOSED;
+            return true;
+        }
         return moved;
     }
     const QOSAL_INT32 ready = t_select(&wifiDev, (QOSAL_UINT32)s->fd, 1);
@@ -509,8 +536,7 @@ static bool sock_service(sock_t *s)
         room = RX_RING - at; /* to the end of the ring; the rest comes next time */
     }
     void *data = NULL;
-    const int got = s->ssl != NULL ? qcom_SSL_read(s->ssl, &data, (QOSAL_INT32)room)
-                                   : qcom_recv(s->fd, (char **)&data, (int)room, 0);
+    const int got = qcom_recv(s->fd, (char **)&data, (int)room, 0);
     if (got > 0 && data != NULL) {
         memcpy(s->rx + at, data, (uint32_t)got);
         s->rx_head += (uint32_t)got;
@@ -584,21 +610,45 @@ static void wifi_task(void *arg)
             }
             state = W_READY;
             last_signal = 0;
+            check_connection();
         }
-        if (board_ms() - last_clock > (time_base_s == 0U ? 2000U : 3600000U)) {
+        bool sockets_open = false;
+        for (uint32_t i = 0; i < SOCKETS; i++) {
+            sockets_open |= socks[i].state != S_FREE;
+        }
+        /* The signal is asked for only while no connection is open: during a stream the module's
+         * answer can get lost, and the driver then waits for it without end. */
+        if (!sockets_open && board_ms() - last_clock > (time_base_s == 0U ? 2000U : 3600000U)) {
             last_clock = board_ms();
-            update_clock();
+            update_clock(); /* the same: not while a connection is open */
         }
-        if (board_ms() - last_signal > 2000U) {
+        if (!sockets_open && board_ms() - last_signal > 5000U) {
             last_signal = board_ms();
             QOSAL_UINT8 rssi = 0;
             if (qcom_sta_get_rssi(0, &rssi) == A_OK) {
                 signal_now = signal_percent(rssi);
             }
         }
+        static uint32_t last_rate;
+        if (board_ms() - last_rate >= 60000U) { /* how much each open socket received (log, once a minute) */
+            last_rate = board_ms();
+            for (uint32_t i = 0; i < SOCKETS; i++) {
+                if (socks[i].state == S_CONNECTED) {
+                    board_log("Wi-Fi: socket %lu: %lu bytes in the last minute, %lu waiting for the Pod", (unsigned long)i,
+                              (unsigned long)(socks[i].rx_head - socks[i].rx_mark), (unsigned long)rx_used(&socks[i]));
+                    socks[i].rx_mark = socks[i].rx_head;
+                }
+            }
+        }
         bool busy = false;
         for (uint32_t i = 0; i < SOCKETS; i++) {
             sock_t *s = &socks[i];
+            if (s->state != S_FREE && s->close_req) {
+                sock_release(s);
+                s->close_req = false;
+                s->state = S_FREE;
+                continue;
+            }
             switch (s->state) {
             case S_OPEN:
                 s->state = S_CONNECTING;
@@ -630,7 +680,7 @@ static bool wifi_start(void)
         return true;
     }
     socks = calloc(SOCKETS, sizeof(sock_t));
-    task_stack = malloc(6144);
+    task_stack = malloc(12288); /* the TLS handshake needs room */
     poll_stack = malloc(1024);
     if (socks == NULL || task_stack == NULL || poll_stack == NULL) {
         board_log("Wi-Fi: not enough memory to start");
@@ -651,7 +701,7 @@ static bool wifi_start(void)
     board_log("Wi-Fi: starting the GT202 module");
     (void)xTaskCreateStatic(poll_interrupt, "wifi-int", 1024 / sizeof(StackType_t), NULL,
                             configMAX_PRIORITIES - 1U, poll_stack, &poll_tcb);
-    task = xTaskCreateStatic(wifi_task, "wifi", 6144 / sizeof(StackType_t), NULL, 2, task_stack, &task_tcb);
+    task = xTaskCreateStatic(wifi_task, "wifi", 12288 / sizeof(StackType_t), NULL, 2, task_stack, &task_tcb);
     return true;
 }
 
@@ -707,25 +757,31 @@ uint32_t wifi_time(void)
 int32_t wifi_sock(uint32_t op, int32_t handle, void *buf, uint32_t len, uint32_t arg)
 {
     if (socks == NULL || state != W_READY) {
+        if (op == PORT_SOCK_OPEN || op == WIFI_SOCK_OPEN_TLS) {
+            board_log("Wi-Fi: open refused: not connected (state %d)", (int)state);
+        }
         return PORT_SOCK_ERR;
     }
     if (op == PORT_SOCK_OPEN || op == WIFI_SOCK_OPEN_TLS) {
         if (buf == NULL || len == 0U || len >= HOST_MAX || arg == 0U || arg > 65535U) {
+            board_log("Wi-Fi: open refused: host of %lu characters, port %lu", (unsigned long)len, (unsigned long)arg);
             return PORT_SOCK_ERR;
         }
         for (uint32_t i = 0; i < SOCKETS; i++) {
             sock_t *s = &socks[i];
-            if (s->state == S_FREE) {
+            if (s->state == S_FREE && !s->close_req) {
                 memcpy(s->host, buf, len);
                 s->host[len] = '\0';
                 s->port = (uint16_t)arg;
                 s->tls = op == WIFI_SOCK_OPEN_TLS;
-                s->rx_head = s->rx_tail = s->tx_head = s->tx_tail = 0;
+                s->rx_head = s->rx_tail = s->tx_head = s->tx_tail = s->rx_mark = 0;
                 s->state = S_OPEN;
                 xTaskNotifyGive(task);
                 return (int32_t)i;
             }
         }
+        board_log("Wi-Fi: open refused: all %u sockets in use (%d %d %d)", (unsigned)SOCKETS, (int)socks[0].state,
+                  (int)socks[1].state, (int)socks[2].state);
         return PORT_SOCK_ERR;
     }
     if (handle < 0 || (uint32_t)handle >= SOCKETS) {
@@ -781,7 +837,7 @@ int32_t wifi_sock(uint32_t op, int32_t handle, void *buf, uint32_t len, uint32_t
     }
     case PORT_SOCK_CLOSE:
         if (s->state != S_FREE) {
-            s->state = S_CLOSING;
+            s->close_req = true;
             xTaskNotifyGive(task);
         }
         return 0;
@@ -866,5 +922,21 @@ uint32_t wifi_state(char *ssid, uint32_t *signal)
         return associated ? PORT_WIFI_CONNECTED : PORT_WIFI_SEARCHING;
     default:
         return PORT_WIFI_FAILED;
+    }
+}
+
+/* A Pod ended (or one starts): every socket it left open is closed. The Wi-Fi link stays up. */
+void wifi_close_all(void)
+{
+    if (socks == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < SOCKETS; i++) {
+        if (socks[i].state != S_FREE) {
+            socks[i].close_req = true;
+        }
+    }
+    if (task != NULL) {
+        xTaskNotifyGive(task);
     }
 }

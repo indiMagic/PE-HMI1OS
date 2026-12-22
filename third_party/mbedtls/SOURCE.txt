@@ -1,0 +1,4 @@
+Mbed TLS 3.6.2 (https://github.com/Mbed-TLS/mbedtls), Apache-2.0 (LICENSE), unmodified; the same copy
+as in EmbrinOS (../OS/third_party/mbedtls). Used by the PE-HMI1 firmware for https (TLS 1.2 client),
+because the GT202 module's own TLS does not answer (firmware 3.0.8). Configuration:
+hardware/pe-hmi1/src/wifi/tls_config.h.

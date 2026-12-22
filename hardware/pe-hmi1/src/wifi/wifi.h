@@ -24,5 +24,6 @@ bool wifi_scan_start(void);
 int32_t wifi_results(port_wifi_network_t *out, uint32_t max);
 bool wifi_join(const char *ssid, const char *password);
 uint32_t wifi_state(char *ssid, uint32_t *signal);
+void wifi_close_all(void);
 
 #endif
