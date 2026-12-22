@@ -80,16 +80,23 @@ static bool command(uint32_t index, uint32_t arg, uint32_t rsp, uint32_t *resp)
     SDHI_ARG = arg;
     SDHI_CMD = index | (rsp << 8);
     if (!wait_flag(&SDHI_INFO1, INFO1_RSPEND, 1000)) {
+        board_log("eMMC: CMD%lu no response, info1 %04lX info2 %04lX", (unsigned long)index,
+                  (unsigned long)SDHI_INFO1, (unsigned long)SDHI_INFO2);
         soft_reset();
         return false;
     }
     if (resp != NULL) {
         *resp = SDHI_RSP10;
     }
-    if (rsp == R_R1B) { /* the card holds D0 low while busy */
-        if (!wait_flag(&SDHI_INFO1, INFO1_ACEND, 3000)) {
-            soft_reset();
-            return false;
+    if (rsp == R_R1B) { /* the card holds D0 low while busy: SDD0MON (SD_INFO2 bit 7) shows it */
+        board_delay_us(20);
+        const uint32_t busy_start = board_ms();
+        while ((SDHI_INFO2 & 0x80UL) == 0) {
+            if (board_ms() - busy_start > 3000) {
+                board_log("eMMC: CMD%lu busy for too long", (unsigned long)index);
+                soft_reset();
+                return false;
+            }
         }
     }
     SDHI_INFO1 = 0;
@@ -143,6 +150,7 @@ bool emmc_init(void)
 
     uint32_t r = 0;
     if (!command(0, 0, R_NONE, NULL)) {
+        board_log("eMMC: CMD0 failed");
         return false;
     }
     uint32_t tries = 0;
@@ -156,19 +164,23 @@ bool emmc_init(void)
         board_delay_ms(5);
     } while (++tries < 400);
     if ((r & 0x80000000UL) == 0) {
+        board_log("eMMC: CMD1 never ready, OCR %08lX", (unsigned long)r);
         return false;
     }
     sector_mode = (r & 0x40000000UL) != 0;
     if (!command(2, 0, R_R2, NULL) || !command(3, rca << 16, R_R1, &r) || !command(7, rca << 16, R_R1B, &r)) {
+        board_log("eMMC: identify (CMD2/3/7) failed");
         return false;
     }
     set_clock(CLK_DATA);
     /* CMD6 SWITCH: write EXT_CSD[183] BUS_WIDTH = 1 (4-bit), then switch the host too */
     if (!command(6, (3UL << 24) | (183UL << 16) | (1UL << 8), R_R1B, &r)) {
+        board_log("eMMC: CMD6 failed");
         return false;
     }
     SDHI_OPTION = 0x40EEU; /* 4-bit */
     if (!wait_ready_state()) {
+        board_log("eMMC: not ready after CMD6, info2 %04lX", (unsigned long)SDHI_INFO2);
         return false;
     }
     ready = true;
@@ -176,12 +188,21 @@ bool emmc_init(void)
     /* CMD8 SEND_EXT_CSD: SEC_COUNT is bytes 212..215 */
     static uint8_t ext[512] __attribute__((aligned(4)));
     if (!transfer(EXT_CSD, ext, NULL, 1, true)) {
+        board_log("eMMC: EXT_CSD read failed, info1 %04lX info2 %04lX", (unsigned long)SDHI_INFO1,
+                  (unsigned long)SDHI_INFO2);
         ready = false;
         return false;
     }
     total_sectors = (uint32_t)ext[212] | ((uint32_t)ext[213] << 8) | ((uint32_t)ext[214] << 16) |
                     ((uint32_t)ext[215] << 24);
-    return total_sectors != 0;
+    if (total_sectors == 0) {
+        /* Cards of 2 GB or less use byte addressing and report 0 here (their size is in the CSD).
+         * Only the first 1 GB is used. */
+        total_sectors = 0x200000UL;
+    }
+    board_log("eMMC: %lu sectors, %s addressing", (unsigned long)total_sectors,
+              sector_mode ? "sector" : "byte");
+    return true;
 }
 
 uint32_t emmc_sectors(void) { return total_sectors; }

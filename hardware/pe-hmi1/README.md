@@ -24,8 +24,14 @@ The STM32 port (`../stm32h747-disco/src`) is the pattern: every `port_*` functio
 
 ## Status (2026-12-21)
 
-Written from the S7G2 manual Rev 1.50. **Nothing has run on the board yet**: the image builds and
-links, but no register value has been seen working. Expect to fix bits when the first log arrives.
+Written from the S7G2 manual Rev 1.50. **First run done on the board** (log read from the RAM ring
+`ring` through J-Link, address in the .map; no serial adapter needed): clock 240 MHz, SDRAM, display,
+touch (a touch was reported), eMMC (1 GB used of the 2 GB part, byte addressing, 4-bit), the kernel and
+Home start, and the file area is made. Found on the way:
+- The vector table cannot be read as data at address 0 (it reads 0): the FreeRTOS CM7 port line that
+  reloads MSP from VTOR was changed to use `_estack` (marked in `third_party/FreeRTOS/.../port.c`).
+- A 2 GB eMMC reports SEC_COUNT 0 and uses byte addressing; R1b busy ends are seen on SDD0MON, not ACEND.
+Not yet checked by eye: the picture position, LED levels and touch axes (see the list below).
 
 | Part | State | File |
 |---|---|---|
