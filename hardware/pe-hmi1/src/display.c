@@ -79,9 +79,9 @@ static void glcdc_start(void)
     GLCDC_TCON_STHA1 = H_SYNC;                          /* HSYNC: no delay, 20 pixels */
     GLCDC_TCON_STVB1 = ((V_SYNC + V_BACK - 1U) << 16) | HEIGHT; /* DE rows */
     GLCDC_TCON_STHB1 = ((H_SYNC + H_BACK - 1U) << 16) | WIDTH;  /* DE columns */
-    GLCDC_TCON_STVA2 = (1UL << 4) | 2U;                 /* pin TCON0: STHA, active low */
+    GLCDC_TCON_STVA2 = (1UL << 4) | 2U;                 /* pin TCON0 selects STHA; INV here makes VSYNC (STVA) active low */
     GLCDC_TCON_STVB2 = (1UL << 4) | 0U;                 /* pin TCON1: STVA, active low */
-    GLCDC_TCON_STHA2 = 7U;                              /* pin TCON2: DE, active high */
+    GLCDC_TCON_STHA2 = (1UL << 4) | 7U;                 /* pin TCON2: DE; INV here makes the STHA signal (HSYNC) active low */
     GLCDC_TCON_STHB2 = 0;
     GLCDC_TCON_DE = 0;                          /* DE active high */
 
