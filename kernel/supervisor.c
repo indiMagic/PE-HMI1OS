@@ -154,6 +154,18 @@ __attribute__((weak)) uint32_t port_wifi_state(char *ssid, uint32_t *signal)
     *signal = 0;
     return PORT_WIFI_NO_MODULE;
 }
+/* Since interface 0.14: no fast read-only memory for Pods. */
+__attribute__((weak)) uint8_t *port_pod_rom(uint32_t place, uint32_t stored_size) { (void)place; (void)stored_size; return NULL; }
+__attribute__((weak)) bool port_pod_rom_current(uint32_t place, const uint8_t *image, uint32_t stored_size)
+{
+    (void)place; (void)image; (void)stored_size;
+    return false;
+}
+__attribute__((weak)) bool port_pod_rom_write(uint32_t place, const uint8_t *code, uint32_t stored_size, const uint8_t *image)
+{
+    (void)place; (void)code; (void)stored_size; (void)image;
+    return false;
+}
 __attribute__((weak)) uint32_t port_pod_link(const uint8_t *image) { return (uint32_t)(uintptr_t)image; }
 __attribute__((weak)) const uint8_t *port_pod_exec(const uint8_t *image, uint32_t size)
 {
@@ -218,8 +230,9 @@ static void run_pod(uint32_t index)
     uint32_t room;
     (void)port_pod_store(index, &room);
     const uint32_t stored = kpod_stored_size(image, room);
-    uint8_t *fast = NULL;
-    if (stored > h.image_size && port_pod_fast(stored, h.ram_size, &fast) >= stored) {
+    uint8_t *fast = NULL, *offered = NULL; /* "offered" counts only when the room is large enough */
+    if (stored > h.image_size && port_pod_fast(stored, h.ram_size, &offered) >= stored && offered != NULL) {
+        fast = offered;
         memcpy(fast, image, stored);
         if (kpod_relocate(fast, stored, (uint32_t)(uintptr_t)fast) == NULL) {
             image = fast;
@@ -229,9 +242,35 @@ static void run_pod(uint32_t index)
             fast = NULL;
         }
     }
-    if (fast == NULL) {
+    /* A larger Pod may run from fast read-only memory the board keeps it in (internal flash): it
+     * is moved for that address in the staging memory and written there once; later starts find
+     * it ready. */
+    bool rom = false;
+    uint8_t *rom_at = fast == NULL && stored > h.image_size ? port_pod_rom(index, stored) : NULL;
+    if (rom_at != NULL) {
+        rom = port_pod_rom_current(index, image, stored);
+        uint8_t *staging;
+        uint32_t staging_size;
+        port_staging(&staging, &staging_size);
+        if (!rom && stored <= staging_size) {
+            home_draw_pod_frame(name);
+            gfx_present();
+            memcpy(staging, image, stored);
+            rom = kpod_relocate(staging, stored, (uint32_t)(uintptr_t)rom_at) == NULL &&
+                  port_pod_rom_write(index, staging, stored, image);
+        }
+        if (rom) {
+            image = rom_at;
+            memcpy(&h, image, sizeof h); /* the entry point moved with the code */
+        }
+    }
+    if (fast == NULL && !rom) {
         image = port_pod_exec(image, h.image_size);
     }
+    snprintf(line, sizeof line, "Pod '%s': %lu bytes stored, %lu of code, fast %d, flash place %p (%s)", name,
+             (unsigned long)stored, (unsigned long)h.image_size, fast != NULL, (void *)rom_at,
+             rom ? "ready" : "not used");
+    port_log(line);
     if (image == NULL) {
         port_log("Pod could not be loaded");
         return;

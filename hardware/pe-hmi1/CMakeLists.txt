@@ -65,6 +65,7 @@ add_executable(embrinos
     src/gfx2d.c
     src/audio.c
     src/port_s7g2.c
+    src/pod_flash.c
     src/heap.c
     ${WIFI_SOURCES}
     ${QCA_SOURCES}

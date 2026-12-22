@@ -4,7 +4,7 @@ ENTRY(Reset_Handler)
 
 MEMORY
 {
-    FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 4M
+    FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 2M /* the upper 2 MB keeps Pods (src/pod_flash.c) */
     SRAM (rwx)  : ORIGIN = 0x1FFE0000, LENGTH = 384K
 }
 

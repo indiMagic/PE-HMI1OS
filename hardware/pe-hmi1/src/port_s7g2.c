@@ -290,6 +290,15 @@ uint32_t port_pod_protect(const void *code, uint32_t bytes, uint32_t wanted_ram)
             region_off(i);
         }
         code_addr = code_size = ram_size = 0;
+    } else if ((uint32_t)code >= 0x00200000UL && (uint32_t)code < 0x00400000UL) {
+        /* kept in the upper half of the internal flash (pod_flash.c): that half, read only */
+        code_addr = (uint32_t)code;
+        code_size = bytes;
+        region(0, 0x00200000UL, 0x00200000UL, AP_READ_ONLY, true);
+        ram_size = POD_RAM_SIZE;
+        (void)wanted_ram;
+        region(1, POD_RAM_ADDR, POD_RAM_SIZE, AP_FULL, false);
+        region(2, POD_FRAME_ADDR, POD_FRAME_SIZE, AP_FULL, false);
     } else if ((uint32_t)code == FAST_CODE_ADDR) {
         code_addr = (uint32_t)code;
         code_size = bytes;

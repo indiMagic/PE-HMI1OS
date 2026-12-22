@@ -5,9 +5,10 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../sdk/pod.cmake)
-# World Radio (light): the built-in stations and world map (src/stations.c, from stations.json and
+# World Radio: the built-in stations and world map (src/stations.c, from stations.json and
 # Natural Earth by tools/make-radio-stations.py, packed), MP3 decoding with minimp3, https through the board's TLS.
-# Kept under 128 KB so it runs from the fast internal RAM; the buffers are in big memory.
+# All stations (about 330 KB): the board keeps the Pod in its internal flash and runs it from there
+# (port_pod_rom); the buffers, the unpacked text and the map picture are in big memory.
 embrin_add_pod(radio NAME "Radio" PLACE 7 ICON icon.png STACK 32768 HEAP 1024
     SOURCES src/main.c src/stream.c src/stations.c src/map.c)
 target_include_directories(radio PRIVATE src ${ROOT}/third_party/minimp3)

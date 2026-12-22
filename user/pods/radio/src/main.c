@@ -50,7 +50,10 @@ static int view;            /* map: 0 the world, 1..7 a region */
 static int picked = -1;     /* the country chosen on the map */
 static int panel_x;         /* where its station list is (left or right of it) */
 #define PANEL_W 330
-#define PANEL_ROW 44
+#define PANEL_ROW 42
+#define PANEL_ROWS 5
+#define PANEL_PAGER_Y (TAB_H + 50 + PANEL_ROWS * PANEL_ROW + 2)
+static int panel_page;
 #define ZOOM_SIZE 50
 static int zoom_x; /* the + and - buttons, on the side away from the panel */
 #define ZOOM_IN_Y (TAB_H + MAP_H - 2 * ZOOM_SIZE - 14)
@@ -123,22 +126,36 @@ static void draw_tabs(void)
 
 /* ---- The map and the stations of the country picked on it ---- */
 
+static int panel_h(void) { return picked < 0 ? 0 : PANEL_PAGER_Y + 40 - (TAB_H + 8); }
+
 static void draw_panel(void)
 {
     if (picked < 0) {
         return;
     }
     const radio_country_t *c = &radio_countries[picked];
-    const int h = 42 + c->count * PANEL_ROW + 6;
-    fill(panel_x, TAB_H + 8, PANEL_W, h, PANEL);
-    fit(panel_x + 12, TAB_H + 16, PANEL_W - 24, RADIO_TEXT(c->name), ACCENT);
-    for (int i = 0; i < c->count; i++) {
-        const int s = c->first + i, y = TAB_H + 50 + i * PANEL_ROW;
+    fill(panel_x, TAB_H + 8, PANEL_W, panel_h(), PANEL);
+    char head[64];
+    snprintf(head, sizeof head, "%s (%u)", RADIO_TEXT(c->name), (unsigned)c->count);
+    fit(panel_x + 12, TAB_H + 16, PANEL_W - 24, head, ACCENT);
+    for (int r = 0; r < PANEL_ROWS; r++) {
+        const int i = panel_page * PANEL_ROWS + r;
+        if (i >= c->count) {
+            break;
+        }
+        const int s = c->first + i, y = TAB_H + 50 + r * PANEL_ROW;
         const bool playing = s == stream_station();
         fill(panel_x + 6, y, PANEL_W - 12, PANEL_ROW - 4, playing ? ROW_ON : ROW);
-        fit(panel_x + 14, y + 4, PANEL_W - 84, RADIO_TEXT(radio_stations[s].name), INK);
+        fit(panel_x + 14, y + 3, PANEL_W - 84, RADIO_TEXT(radio_stations[s].name), INK);
         const bool https = strncmp(RADIO_TEXT(radio_stations[s].url), "https", 5) == 0;
-        small(panel_x + PANEL_W - 60, y + 12, https ? "https" : "http", DIM);
+        small(panel_x + PANEL_W - 60, y + 11, https ? "https" : "http", DIM);
+    }
+    const int n = pages(c->count, PANEL_ROWS);
+    if (n > 1) {
+        const int half = (PANEL_W - 18) / 2;
+        button(panel_x + 6, PANEL_PAGER_Y, half, 34, "<", panel_page > 0 ? ROW : PANEL, panel_page > 0 ? INK : DIM);
+        button(panel_x + 12 + half, PANEL_PAGER_Y, half, 34, ">", panel_page + 1 < n ? ROW : PANEL,
+               panel_page + 1 < n ? INK : DIM);
     }
 }
 
@@ -259,6 +276,7 @@ static void tap(int x, int y)
                 view = region + 1;
                 map_set_view(view);
                 picked = country >= 0 && radio_countries[country].region == region ? country : -1;
+                panel_page = 0;
             } else {
                 pick_region(view > 0 ? view - 1 : picked >= 0 ? radio_countries[picked].region : 0);
                 if (picked >= 0) {
@@ -276,6 +294,7 @@ static void tap(int x, int y)
                 view = view == t ? 0 : t;
                 map_set_view(view);
                 picked = picked >= 0 && radio_countries[picked].region == t - 1 ? picked : -1;
+                panel_page = 0;
                 draw_tabs();
                 draw_map();
             } else if (t - 1 != region) {
@@ -293,9 +312,17 @@ static void tap(int x, int y)
             draw_map();
             return;
         }
-        if (picked >= 0 && x >= panel_x && x < panel_x + PANEL_W) { /* a station in the panel */
+        if (picked >= 0 && x >= panel_x && x < panel_x + PANEL_W && y < TAB_H + 8 + panel_h()) {
             const radio_country_t *c = &radio_countries[picked];
-            const int i = (y - TAB_H - 50) / PANEL_ROW;
+            if (y >= PANEL_PAGER_Y) { /* the panel's pages */
+                const int to = panel_page + (x < panel_x + PANEL_W / 2 ? -1 : 1);
+                if (to >= 0 && to < pages(c->count, PANEL_ROWS)) {
+                    panel_page = to;
+                    draw_panel();
+                }
+                return;
+            }
+            const int i = panel_page * PANEL_ROWS + (y - TAB_H - 50) / PANEL_ROW;
             if (y >= TAB_H + 50 && i < c->count) {
                 stream_play(c->first + i);
                 draw_panel();
@@ -371,8 +398,7 @@ static bool on_open_map(int x, int y)
     if (inside(x, y, zoom_x, ZOOM_IN_Y, ZOOM_SIZE, 2 * ZOOM_SIZE + 8)) {
         return false;
     }
-    const int panel_h = picked >= 0 ? 56 + radio_countries[picked].count * PANEL_ROW : 0;
-    return !(picked >= 0 && inside(x, y, panel_x, TAB_H + 8, PANEL_W, panel_h));
+    return !(picked >= 0 && inside(x, y, panel_x, TAB_H + 8, PANEL_W, panel_h()));
 }
 
 int pod_main(void)
@@ -447,7 +473,11 @@ int pod_main(void)
         } else if (!KG_TOUCH_DOWN(t) && gesture) {
             gesture = false;
             if (!dragged) {
+                const int was = picked;
                 picked = map_pick(start_x, start_y - TAB_H);
+                if (picked != was) {
+                    panel_page = 0;
+                }
             }
             draw_map();
         }

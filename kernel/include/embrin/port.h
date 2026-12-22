@@ -230,4 +230,17 @@ int32_t port_wifi_results(port_wifi_network_t *out, uint32_t max);
 bool port_wifi_join(const char *ssid, const char *password);
 uint32_t port_wifi_state(char *ssid, uint32_t *signal);
 
+/* Large Pods at full speed (since interface 0.14), for boards whose Pod store cannot be executed
+ * from and whose fast RAM is small, but which have fast read-only memory to spare (internal flash).
+ * A Pod too large for port_pod_fast is kept there, moved (relocated) for that address:
+ * port_pod_rom: the address the Pod of store place "place" (stored_size bytes with its address
+ *   table) is kept at, or NULL if the board has no such place for it.
+ * port_pod_rom_current: true if the copy there was made from exactly this stored image.
+ * port_pod_rom_write: keeps "code" (the image already moved for that address) there and notes
+ *   which stored "image" it came from. This may take a second or two.
+ * The weak defaults offer none: the Pod then runs as before (port_pod_exec). */
+uint8_t *port_pod_rom(uint32_t place, uint32_t stored_size);
+bool port_pod_rom_current(uint32_t place, const uint8_t *image, uint32_t stored_size);
+bool port_pod_rom_write(uint32_t place, const uint8_t *code, uint32_t stored_size, const uint8_t *image);
+
 #endif
