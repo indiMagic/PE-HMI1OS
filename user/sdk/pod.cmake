@@ -4,7 +4,7 @@
 # Writes <target>.kpod. PLACE is the 128 KB block the Pod is linked for; the board may install
 # it elsewhere. A Pod larger than one block takes the following ones too.
 set(EMBRIN_ROOT ${CMAKE_CURRENT_LIST_DIR}/../..)
-set(EMBRIN_PORT pe-hmi1 CACHE STRING "Board port the Pod is linked for")
+set(EMBRIN_PORT stm32h747-disco CACHE STRING "Board port the Pod is linked for")
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 function(embrin_add_pod target)
@@ -16,8 +16,16 @@ function(embrin_add_pod target)
         set(POD_HEAP 16384)
     endif()
     include(${EMBRIN_ROOT}/hardware/${EMBRIN_PORT}/pod_memory.cmake)
-    math(EXPR flash "${EMBRIN_POD_STORE} + ${POD_PLACE} * ${EMBRIN_POD_PLACE_SIZE}" OUTPUT_FORMAT HEXADECIMAL)
-    math(EXPR room "(${EMBRIN_POD_PLACES} - ${POD_PLACE}) * ${EMBRIN_POD_PLACE_SIZE}")
+    if(NOT DEFINED EMBRIN_POD_CPU)  # a port with another core sets this in its pod_memory.cmake
+        set(EMBRIN_POD_CPU -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard)
+    endif()
+    if(EMBRIN_POD_FIXED_SLOT)  # every Pod runs from the one slot (copied to RAM): PLACE does not matter
+        set(flash ${EMBRIN_POD_STORE})
+        set(room ${EMBRIN_POD_MAX_SIZE})
+    else()
+        math(EXPR flash "${EMBRIN_POD_STORE} + ${POD_PLACE} * ${EMBRIN_POD_PLACE_SIZE}" OUTPUT_FORMAT HEXADECIMAL)
+        math(EXPR room "(${EMBRIN_POD_PLACES} - ${POD_PLACE}) * ${EMBRIN_POD_PLACE_SIZE}")
+    endif()
     if(room GREATER EMBRIN_POD_MAX_SIZE)
         set(room ${EMBRIN_POD_MAX_SIZE})
     endif()
@@ -36,7 +44,7 @@ function(embrin_add_pod target)
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${POD_ICON} ${EMBRIN_ROOT}/tools/icon2c.py
         VERBATIM)
 
-    set(cpu -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard)
+    set(cpu ${EMBRIN_POD_CPU})
     add_executable(${target} ${POD_SOURCES} ${icon_c}
         ${EMBRIN_ROOT}/user/sdk/src/pod_start.c
         ${EMBRIN_ROOT}/user/sdk/src/kgate_arm.c

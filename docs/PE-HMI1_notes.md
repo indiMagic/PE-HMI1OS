@@ -31,3 +31,17 @@ fact sheet for a future `hardware/pe-hmi1/`.
 - The Radio Pod's 47 MB of map tiles do not fit in 32 MB of SDRAM; its tile reader would need a "read
   from storage" call.
 - The KSZ8091 PHY can be read over MDIO, so the link and unplug states are real (no router probe).
+
+## Confirmed from Renesas's Washing_Machine example project for this board
+
+Read as a reference only (its code and the Synergy Software Package are not used).
+
+- **Chip:** R7FS7G27H2A01CBD, BGA 224. Linker script of the example: code flash 4 MB at `0x00000000`,
+  SRAM 640 KB at `0x1FFE0000`, data flash 64 KB at `0x40100000`, **SDRAM 32 MB at `0x90000000`**
+  (the QSPI window at `0x60000000` is in the generic script but the board has no QSPI chip).
+- **Screen timing (800 x 480):** horizontal total 1024, active 800, back porch 46, sync width 20;
+  vertical total 525, active 480, back porch 23, sync width 10; all syncs active low, data enable
+  active high, sync on rising edge; output 24-bit RGB888, input RGB565 in the example; panel clock
+  divider 8 (dot clock about 32 MHz at 60 Hz: 1024 x 525 x 60).
+- **Touch:** FT5302 at I2C address `0x38`, channel I2C1, fast mode (400 kHz).
+- **Pin file:** `S7G2-PE-HMI.pincfg` in that project lists every pin function of the board.

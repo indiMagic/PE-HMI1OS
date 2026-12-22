@@ -27,11 +27,7 @@ Renesas Synergy PE-HMI1 v2.0: S7G2 (Cortex-M4F 240 MHz, MPU, 4 MB code flash, 64
 ## Rules for this project
 
 - Architecture rules above stay. The kernel is a copy of EmbrinOS's; keep it free of vendor headers.
-- No Renesas vendor package (SSP) code without asking; registers are programmed directly, and the open RA6M3 register header (the S7G2's successor) is a reference to be approved before use.
-- Plan first, one requirement group per task, host tests for kernel code, commit messages start with the area or requirement (e.g. `PORT:`), and add clear log lines because the hardware cannot be seen.
-- Do not write the board's internal flash without asking (it holds Renesas's demo). Keep a backup before the first write.
-- Never put keys or certificates in the repository.
-
-## Current milestone
-
-Project created from EmbrinOS on 2026-12-21: kernel, Pod SDK, sample Pods (hello, calculator, ports), no board port yet.
+- No Renesas vendor package (SSP) code without asking; registers are programmed directly from the manual.
+- Register reference: `S7G2 Microcontroller Group User's Manual, Rev 1.50` (`r01um0001eu0150-synergy-s7g2.pdf`, 2140 pages) and the datasheet `r01ds0262eu0150-synergy-s7g2.pdf`, both in `Downloads/PE-HMI1-v20-Design-Files` (not in the repository). Board manual: `s7g2-hmi-product-example-pe-hmi1-users-manual.pdf` in the same folder. Look up each register in the manual; note the manual section in the driver's comment.
+- Do not write the board's internal flash without asking (it holds Renesas's demo; keep a backup first). Boot switch: S3 position 6 off = boot from flash. Debug: J-Link Lite on J12 (SWD P1_8/P3_0), board power off while plugging it.
+- Commit messages start with the requirement IDs or `PORT:`.
