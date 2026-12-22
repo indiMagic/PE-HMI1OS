@@ -42,6 +42,7 @@
 
 /* Chapter 55, Flash Memory: flash cache and wait states */
 #define FCACHE_FCACHEE REG16(0x4001C100)
+#define FCACHE_FCACHEIV REG16(0x4001C104)
 #define FCACHE_FLWT REG8(0x4001C11C)
 
 /* Chapter 20, I/O Ports. Port m registers are 0x20 apart; m = 0..9, 10 = A, 11 = B. */

@@ -40,6 +40,26 @@ if (-not $Yes) {
     return
 }
 if (-not (Test-Path $image)) { throw "No image: run with -Build first ($image)." }
-$s = Join-Path $here 'build\flash.jlink'
-"r`nh`nerase 0x00000000 0x00100000`nloadbin `"$image`" 0x00000000`nr`ng`nexit" | Set-Content -Encoding ascii $s
-& $jlink -device $Device -if SWD -speed 4000 -autoconnect 1 -CommandFile $s
+
+# The first erase after the program has run is often ignored by the chip (word 0 stays 0 and writing
+# fails), the next one works. So: erase in one session, then erase and write in a second, then read
+# the flash back and compare it with the image; up to three tries.
+function Invoke-JLink($commands) {
+    $s = Join-Path $here 'build\step.jlink'
+    ($commands -join "`n") | Set-Content -Encoding ascii $s
+    & $jlink -device $Device -if SWD -speed 1000 -autoconnect 1 -CommandFile $s | Out-Null
+}
+$readback = Join-Path $here 'build\readback.bin'
+$want = [System.IO.File]::ReadAllBytes($image)
+for ($try = 1; $try -le 3; $try++) {
+    Remove-Item $readback -ErrorAction SilentlyContinue
+    Invoke-JLink @('r', 'h', 'erase 0x00000000 0x003FFFFF', 'exit')
+    Invoke-JLink @('r', 'h', 'erase 0x00000000 0x003FFFFF', "loadbin `"$image`" 0x00000000", 'r', 'h', "savebin `"$readback`" 0x00000000 0x$($want.Length.ToString('X'))", 'g', 'exit')
+    if ((Test-Path $readback) -and [System.Linq.Enumerable]::SequenceEqual($want, [System.IO.File]::ReadAllBytes($readback))) {
+        Write-Host "EmbrinOS written and verified ($($want.Length) bytes), running."
+        return
+    }
+    Write-Host "Try $try did not verify, again."
+}
+throw 'The flash could not be written and verified.'
+

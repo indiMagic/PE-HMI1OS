@@ -71,7 +71,7 @@ bool port_sdram_init(void)
     }
     board_pins_end();
 
-    SYS_SDCKOCR = 1;                    /* SDCLK out */
+    board_sdclk_enable();               /* SDCLK out */
     BSC_SDCCR = 0x00;                   /* 16-bit bus, access still off */
     BSC_SDCMOD = 0;
     BSC_SDAMOD = 1;                     /* continuous access */

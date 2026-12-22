@@ -23,6 +23,7 @@ extern uint32_t SystemCoreClock;
 #define PIN_TOUCH_SDA PIN(2, 6)
 
 bool board_clock_init(void);              /* 240 MHz from the 24 MHz oscillator; false keeps the reset clock */
+void board_sdclk_enable(void);            /* SDCLK output on */
 void board_pins_begin(void);              /* unlocks the pin function registers */
 void board_pins_end(void);                /* locks them again */
 void board_pin_function(uint32_t pin, uint32_t psel, uint32_t flags); /* hands a pin to a peripheral */

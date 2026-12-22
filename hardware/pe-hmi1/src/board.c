@@ -42,9 +42,22 @@ bool board_clock_init(void)
     SYS_SCKDIVCR = (2UL << 28) | (0UL << 24) | (1UL << 16) | (1UL << 12) | (2UL << 8) | (2UL << 4) | 1UL;
     SYS_SCKSCR = 5;                  /* the PLL */
     prcr_close();
+    /* The cache holds garbage after power-up: empty it before it is switched on (55.2). */
+    FCACHE_FCACHEE = 0;
+    FCACHE_FCACHEIV = 1;
+    for (guard = 100000; (FCACHE_FCACHEIV & 1U) != 0 && --guard;) {
+    }
     FCACHE_FCACHEE = 1;
     SystemCoreClock = CPU_HZ;
     return true;
+}
+
+/* SDCKOCR is protected like the other clock registers (PRC0). */
+void board_sdclk_enable(void)
+{
+    prcr_open();
+    SYS_SDCKOCR = 1;
+    prcr_close();
 }
 
 void board_pins_begin(void)
