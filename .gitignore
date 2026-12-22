@@ -28,3 +28,6 @@ __pycache__/
 tools/bin/
 build/
 *.bin
+
+# Release packages (made from a tagged commit)
+release/
