@@ -2,6 +2,7 @@
  * MPU, 8 regions), system calls (SVC) and Pod faults. Parts that need a driver which is not
  * written yet answer "not available", so the kernel runs without them. */
 #include <stddef.h>
+#include <string.h>
 
 #include "board.h"
 #include "embrin/kernel.h"
@@ -78,18 +79,39 @@ void port_restart(void)
 
 /* ---- Pod storage, embrin.cfg and the file area are in store.c ---- */
 
-uint32_t port_media_count(void) { return 0; }
-const char *port_media_name(uint32_t media) { (void)media; return ""; }
-const char *port_media_open(uint32_t media) { (void)media; return "not available"; }
-bool port_media_read(uint32_t media, uint32_t sector, uint8_t *buffer)
+/* ---- Install source: the "J-Link drive" ----
+ * Until the USB host driver exists, a FAT disk image can be written over SWD into the large Pod
+ * memory (SDRAM, free while no Pod runs) and installed from in the Menu like a memory stick. The
+ * image is recognised by the OEM name "EMBRJLNK" in its boot sector. A Pod that uses the large
+ * memory erases it. */
+#define JLINK_DRIVE_ADDR POD_BIG_ADDR
+#define JLINK_DRIVE_SECTORS (POD_BIG_SIZE / 512U)
+
+static bool jlink_drive_present(void)
 {
-    (void)media; (void)sector; (void)buffer;
-    return false;
+    const uint8_t *s = (const uint8_t *)JLINK_DRIVE_ADDR;
+    return s[510] == 0x55 && s[511] == 0xAA && memcmp(s + 3, "EMBRJLNK", 8) == 0;
+}
+
+uint32_t port_media_count(void) { return 1; }
+const char *port_media_name(uint32_t media) { (void)media; return "J-Link drive"; }
+const char *port_media_open(uint32_t media)
+{
+    (void)media;
+    return jlink_drive_present() ? NULL : "Nothing loaded: write a disk image over J-Link first";
 }
 bool port_media_read_many(uint32_t media, uint32_t sector, uint8_t *buffer, uint32_t count)
 {
-    (void)media; (void)sector; (void)buffer; (void)count;
-    return false;
+    (void)media;
+    if (sector >= JLINK_DRIVE_SECTORS || count > JLINK_DRIVE_SECTORS - sector) {
+        return false;
+    }
+    memcpy(buffer, (const uint8_t *)JLINK_DRIVE_ADDR + sector * 512U, count * 512U);
+    return true;
+}
+bool port_media_read(uint32_t media, uint32_t sector, uint8_t *buffer)
+{
+    return port_media_read_many(media, sector, buffer, 1);
 }
 void port_media_close(uint32_t media) { (void)media; }
 void port_net_configure(bool dhcp, uint32_t ip, uint32_t mask, uint32_t gateway, uint32_t dns)
@@ -114,7 +136,33 @@ int32_t port_io(uint32_t op, uint32_t channel, uint32_t arg, const uint8_t *tx, 
 void port_io_stop(void) {}
 bool port_sensor_read(uint32_t id, void *out) { (void)id; (void)out; return false; }
 void port_sensors_stop(void) {}
-bool port_usb_attached(bool watch) { (void)watch; return false; }
+/* embrin.cfg written over SWD (write-config.ps1): the script leaves the record and the copy to replace
+ * at the end of the large Pod memory; Home calls port_usb_attached often, with no Pod or Menu
+ * running, so the eMMC is free then. The record goes through the same two-copy write as Settings. */
+#define CFG_MAILBOX_ADDR (POD_BIG_ADDR + POD_BIG_SIZE - 0x10000U)
+#define CFG_MAILBOX_MAGIC 0x4C474643U /* "CFGL" */
+
+static void config_mailbox_poll(void)
+{
+    volatile uint32_t *box = (volatile uint32_t *)CFG_MAILBOX_ADDR;
+    if (box[0] != CFG_MAILBOX_MAGIC) {
+        return;
+    }
+    const uint32_t copy = box[1], size = box[2];
+    box[0] = 0;
+    const bool ok = copy <= 1U && size > 0 && size <= 0x8000U &&
+                    port_config_write(copy, (const void *)(CFG_MAILBOX_ADDR + 16U), size);
+    board_log("embrin.cfg from J-Link: copy %lu, %lu bytes, %s", (unsigned long)copy + 1U,
+              (unsigned long)size, ok ? "written; it takes effect at the next restart" : "NOT written");
+}
+
+bool port_usb_attached(bool watch)
+{
+    if (watch) {
+        config_mailbox_poll();
+    }
+    return false;
+}
 bool port_audio_start(void) { return false; }
 uint32_t port_audio_write(const int16_t *samples, uint32_t frames)
 {
@@ -143,12 +191,22 @@ int32_t port_picture_decode(const uint8_t *jpeg, uint32_t len, uint32_t x, uint3
 }
 
 /* The developer console is the log's receiver: SCI1 RDR, polled. */
+/* Developer console input written over SWD: the text goes into dev_console, then its length into
+ * dev_console_len (tools: hardware/pe-hmi1/console.ps1). */
+volatile char dev_console[256] __attribute__((used));
+volatile uint32_t dev_console_len __attribute__((used));
+static uint32_t dev_console_pos;
+
 int port_console_getc(void)
 {
-    if ((SCI1_SSR & 0x40U) == 0) { /* RDRF */
-        return -1;
+    if (dev_console_pos < dev_console_len && dev_console_len <= sizeof dev_console) {
+        return dev_console[dev_console_pos++];
     }
-    return SCI1_RDR;
+    if (dev_console_len != 0) {
+        dev_console_len = 0;
+        dev_console_pos = 0;
+    }
+    return -1;
 }
 void port_console_init(void) {}
 

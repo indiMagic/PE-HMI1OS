@@ -283,6 +283,11 @@ bool port_touch_state(uint16_t *x, uint16_t *y)
         i2c_clear();
         return false;
     }
+    static uint8_t last[5];
+    if (memcmp(last, d, sizeof d) != 0) { /* TEMP: raw controller data while bringing touch up */
+        memcpy(last, d, sizeof d);
+        board_log("touch raw %02X %02X %02X %02X %02X", d[0], d[1], d[2], d[3], d[4]);
+    }
     if ((d[0] & 0x0FU) == 0 || (d[1] >> 6) == 1U) { /* none, or "lift up" */
         return false;
     }

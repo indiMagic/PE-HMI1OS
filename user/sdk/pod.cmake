@@ -49,6 +49,7 @@ function(embrin_add_pod target)
         ${EMBRIN_ROOT}/user/sdk/src/pod_start.c
         ${EMBRIN_ROOT}/user/sdk/src/kgate_arm.c
         ${EMBRIN_ROOT}/user/sdk/gfx/pg.c)
+    target_link_libraries(${target} PRIVATE m)  # floorf/ceilf: the M4 FPU has no rounding instructions
     set_target_properties(${target} PROPERTIES SUFFIX ".elf"
         LINK_DEPENDS "${memory_ld};${EMBRIN_ROOT}/user/sdk/pod.ld")
     target_include_directories(${target} PRIVATE ${EMBRIN_ROOT}/kernel/include ${EMBRIN_ROOT}/user/sdk/gfx)
