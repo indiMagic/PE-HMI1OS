@@ -1,0 +1,383 @@
+/* PE-HMI1 implementation of the driver interface and the CPU hooks: Pod sandbox (Cortex-M4
+ * MPU, 8 regions), system calls (SVC) and Pod faults. Parts that need a driver which is not
+ * written yet answer "not available", so the kernel runs without them. */
+#include <stddef.h>
+
+#include "board.h"
+#include "embrin/kernel.h"
+#include "embrin/kgate.h"
+#include "embrin/pod.h"
+#include "embrin/port.h"
+#include "memmap.h"
+#include "port_s7g2.h"
+
+/* An NVIC slot no peripheral is linked to (ICU event link not set): raised in software to hand a
+ * Pod event to the kernel. */
+#define POD_EVENT_IRQn 95U
+#define POD_EVENT_PRIORITY 5U
+
+static const void *pod_tcb;
+static uint32_t code_addr, code_size, ram_size; /* what the running Pod may touch */
+volatile uint32_t port_pod_running;
+
+static struct {
+    const char *fault; /* NULL for a system call */
+    uint32_t number, a0, a1, *result;
+    uint32_t address, pc;
+} pending;
+
+void port_log(const char *line) { board_log("%s", line); }
+
+void port_heartbeat(void)
+{
+    PORT_PODR(10) ^= (uint16_t)(1U << 6);
+}
+
+void port_pod_memory(uint8_t **base, uint32_t *size)
+{
+    *base = (uint8_t *)POD_RAM_ADDR;
+    *size = POD_RAM_SIZE;
+}
+
+void port_pod_frame(uint8_t **base, uint32_t *size)
+{
+    *base = (uint8_t *)POD_FRAME_ADDR;
+    *size = POD_FRAME_SIZE;
+}
+
+void port_pod_big(uint8_t **base, uint32_t *size)
+{
+    *base = (uint8_t *)POD_BIG_ADDR;
+    *size = POD_BIG_SIZE;
+}
+
+/* With no Pod running the Pod slot is free, so it holds a .kpod file while it is checked. */
+void port_staging(uint8_t **base, uint32_t *size)
+{
+    *base = (uint8_t *)POD_SLOT_ADDR;
+    *size = POD_SLOT_SIZE;
+}
+
+uint16_t port_pod_arch(void) { return KPOD_ARCH_ARMV7EM; }
+void port_pod_task(const void *task) { pod_tcb = task; }
+
+void port_on_task_switch(const void *task)
+{
+    port_pod_running = (pod_tcb != NULL && task == pod_tcb);
+    control_set(port_pod_running ? (control_get() | 1U) : (control_get() & ~1U));
+    isb();
+}
+
+void port_restart(void)
+{
+    dsb();
+    SCB_AIRCR = 0x05FA0004UL; /* VECTKEY + SYSRESETREQ */
+    for (;;) {
+    }
+}
+
+/* ---- Pod storage: the eMMC driver is not written yet, so there are no places and no sources ---- */
+
+uint32_t port_pod_store_count(void) { return 0; }
+uint8_t *port_pod_store(uint32_t index, uint32_t *size)
+{
+    (void)index;
+    *size = 0;
+    return NULL;
+}
+bool port_pod_store_erase(uint32_t index) { (void)index; return false; }
+bool port_pod_store_write(uint32_t index, const uint8_t *image, uint32_t size)
+{
+    (void)index; (void)image; (void)size;
+    return false;
+}
+bool port_pod_store_begin(uint32_t index, uint32_t size) { (void)index; (void)size; return false; }
+bool port_pod_store_append(uint32_t index, uint32_t offset, const uint8_t *data, uint32_t size)
+{
+    (void)index; (void)offset; (void)data; (void)size;
+    return false;
+}
+void port_pod_store_abort(uint32_t index, uint32_t size) { (void)index; (void)size; }
+uint32_t port_media_count(void) { return 0; }
+const char *port_media_name(uint32_t media) { (void)media; return ""; }
+const char *port_media_open(uint32_t media) { (void)media; return "not available"; }
+bool port_media_read(uint32_t media, uint32_t sector, uint8_t *buffer)
+{
+    (void)media; (void)sector; (void)buffer;
+    return false;
+}
+bool port_media_read_many(uint32_t media, uint32_t sector, uint8_t *buffer, uint32_t count)
+{
+    (void)media; (void)sector; (void)buffer; (void)count;
+    return false;
+}
+void port_media_close(uint32_t media) { (void)media; }
+uint32_t port_fs_blocks(uint32_t *block_size) { *block_size = 0; return 0; }
+bool port_fs_read(uint32_t block, uint32_t offset, void *buffer, uint32_t size)
+{
+    (void)block; (void)offset; (void)buffer; (void)size;
+    return false;
+}
+bool port_fs_program(uint32_t block, uint32_t offset, const void *data, uint32_t size)
+{
+    (void)block; (void)offset; (void)data; (void)size;
+    return false;
+}
+bool port_fs_erase(uint32_t block) { (void)block; return false; }
+uint32_t port_flash_blocks(void) { return 0; }
+bool port_flash_erase_block(uint32_t index) { (void)index; return false; }
+const uint8_t *port_config(uint32_t copy, uint32_t *size)
+{
+    (void)copy;
+    *size = 0;
+    return NULL;
+}
+bool port_config_write(uint32_t copy, const void *data, uint32_t size)
+{
+    (void)copy; (void)data; (void)size;
+    return false;
+}
+void port_net_configure(bool dhcp, uint32_t ip, uint32_t mask, uint32_t gateway, uint32_t dns)
+{
+    (void)dhcp; (void)ip; (void)mask; (void)gateway; (void)dns;
+}
+
+/* ---- Drivers that are not written yet ---- */
+
+const port_driver_t *port_driver(uint32_t index) { (void)index; return NULL; }
+bool port_driver_start(uint32_t index, uint32_t speed, bool loopback)
+{
+    (void)index; (void)speed; (void)loopback;
+    return false;
+}
+int32_t port_io(uint32_t op, uint32_t channel, uint32_t arg, const uint8_t *tx, uint32_t tx_len,
+                uint8_t *rx, uint32_t rx_len)
+{
+    (void)op; (void)channel; (void)arg; (void)tx; (void)tx_len; (void)rx; (void)rx_len;
+    return -1;
+}
+void port_io_stop(void) {}
+bool port_sensor_read(uint32_t id, void *out) { (void)id; (void)out; return false; }
+void port_sensors_stop(void) {}
+bool port_usb_attached(bool watch) { (void)watch; return false; }
+bool port_audio_start(void) { return false; }
+uint32_t port_audio_write(const int16_t *samples, uint32_t frames)
+{
+    (void)samples; (void)frames;
+    return 0;
+}
+uint32_t port_audio_played(void) { return 0; }
+void port_audio_pause(bool paused) { (void)paused; }
+void port_audio_volume(uint32_t percent) { (void)percent; }
+void port_audio_stop(void) {}
+bool port_net_enabled(void) { return false; }
+bool port_net_status(port_net_t *out) { (void)out; return false; }
+void port_net_stop(void) {}
+int32_t port_sock(uint32_t op, int32_t handle, void *buf, uint32_t len, uint32_t arg)
+{
+    (void)op; (void)handle; (void)buf; (void)len; (void)arg;
+    return PORT_SOCK_ERR;
+}
+uint32_t port_net_time(void) { return 0; }
+bool port_random(void *out, uint32_t length) { (void)out; (void)length; return false; }
+int32_t port_picture_decode(const uint8_t *jpeg, uint32_t len, uint32_t x, uint32_t y,
+                            uint32_t max_w, uint32_t max_h)
+{
+    (void)jpeg; (void)len; (void)x; (void)y; (void)max_w; (void)max_h;
+    return -1;
+}
+
+/* The developer console is the log's receiver: SCI1 RDR, polled. */
+int port_console_getc(void)
+{
+    if ((SCI1_SSR & 0x40U) == 0) { /* RDRF */
+        return -1;
+    }
+    return SCI1_RDR;
+}
+void port_console_init(void) {}
+
+/* ---- The sandbox: Cortex-M4 MPU, 8 regions. Privileged code uses the default map; the Pod task
+ * (unprivileged) sees only what regions give it. Region numbers: 0 code slot, 1 Pod RAM, 2 frame,
+ * 3 and 4 the big memory (2 MB + 8 MB, because 10 MB is not one power of two). ---- */
+
+#define RASR_ENABLE 1UL
+#define RASR_SHARED (1UL << 18)
+#define RASR_CACHEABLE (1UL << 17)
+#define RASR_XN (1UL << 28)
+#define AP_FULL (3UL << 24)
+#define AP_READ_ONLY (6UL << 24) /* read-only for privileged and unprivileged */
+
+static uint32_t size_field(uint32_t bytes)
+{
+    uint32_t n = 4; /* 32 bytes is the smallest */
+    while ((1UL << (n + 1U)) < bytes) {
+        n++;
+    }
+    return n;
+}
+
+static void region(uint32_t number, uint32_t base, uint32_t bytes, uint32_t access, bool execute)
+{
+    MPU_RNR = number;
+    MPU_RBAR = base;
+    MPU_RASR = RASR_ENABLE | RASR_SHARED | RASR_CACHEABLE | access | (execute ? 0U : RASR_XN) |
+               (size_field(bytes) << 1);
+}
+
+static void region_off(uint32_t number)
+{
+    MPU_RNR = number;
+    MPU_RASR = 0;
+}
+
+void port_sandbox_init(void)
+{
+    MPU_CTRL = 0;
+    for (uint32_t i = 0; i < 8; i++) {
+        region_off(i);
+    }
+    MPU_CTRL = 1U | (1U << 2); /* enable, privileged code keeps the default map */
+    dsb();
+    isb();
+    SCB_SHCSR |= (1UL << 16) | (1UL << 17) | (1UL << 18); /* mem, bus and usage fault handlers */
+    nvic_set_priority(POD_EVENT_IRQn, POD_EVENT_PRIORITY);
+    nvic_enable(POD_EVENT_IRQn);
+}
+
+/* The Pod sees its own copy in the slot (read, execute), its RAM and its frame. */
+uint32_t port_pod_protect(const void *code, uint32_t bytes, uint32_t wanted_ram)
+{
+    MPU_CTRL = 0;
+    dsb();
+    if (code == NULL) {
+        for (uint32_t i = 0; i < 5; i++) {
+            region_off(i);
+        }
+        code_addr = code_size = ram_size = 0;
+    } else {
+        code_addr = (uint32_t)code;
+        code_size = bytes;
+        region(0, POD_SLOT_ADDR, POD_SLOT_SIZE, AP_READ_ONLY, true);
+        ram_size = wanted_ram < POD_RAM_SIZE ? POD_RAM_SIZE : wanted_ram; /* one region: the whole area */
+        if (ram_size > POD_RAM_SIZE) {
+            ram_size = POD_RAM_SIZE;
+        }
+        region(1, POD_RAM_ADDR, POD_RAM_SIZE, AP_FULL, false);
+        region(2, POD_FRAME_ADDR, POD_FRAME_SIZE, AP_FULL, false);
+    }
+    MPU_CTRL = 1U | (1U << 2);
+    dsb();
+    isb();
+    return ram_size;
+}
+
+void port_pod_big_open(void)
+{
+    MPU_CTRL = 0;
+    dsb();
+    region(3, POD_BIG_ADDR, 0x00200000U, AP_FULL, false);
+    region(4, POD_BIG_ADDR + 0x00200000U, 0x00800000U, AP_FULL, false);
+    MPU_CTRL = 1U | (1U << 2);
+    dsb();
+    isb();
+}
+
+/* The interrupt is taken as soon as the current handler returns, before the Pod can execute
+ * another instruction. */
+static void raise_pod_event(void)
+{
+    nvic_pend(POD_EVENT_IRQn);
+    dsb();
+    isb();
+}
+
+void PodEvent_Handler(void)
+{
+    if (pending.fault != NULL) {
+        kernel_pod_fault_isr(pending.fault, pending.address, pending.pc);
+    } else {
+        kernel_pod_syscall_isr(pending.number, pending.a0, pending.a1, pending.result);
+    }
+}
+
+/* A stacked exception frame must lie in the Pod's RAM before the kernel reads it. */
+static bool in_pod_ram(uint32_t sp)
+{
+    return ram_size != 0 && sp >= POD_RAM_ADDR && sp <= POD_RAM_ADDR + ram_size - 32U;
+}
+
+__attribute__((used)) static void pod_svc(uint32_t *frame)
+{
+    uint32_t sp = (uint32_t)frame;
+
+    pending.fault = "bad system call";
+    pending.address = sp;
+    pending.pc = 0;
+    if (in_pod_ram(sp)) {
+        pending.pc = frame[6];
+        if (pending.pc - 2U - code_addr < code_size &&
+            *(const uint8_t *)(pending.pc - 2U) == KG_SVC) {
+            pending.fault = NULL;
+            pending.a0 = frame[0];
+            pending.a1 = frame[1];
+            pending.number = frame[4]; /* r12 */
+            pending.result = &frame[0];
+        }
+    }
+    raise_pod_event();
+}
+
+/* SVC from the running Pod is a system call; otherwise FreeRTOS is starting. */
+__attribute__((naked)) void SVC_Handler(void)
+{
+    __asm volatile(
+        "tst lr, #4            \n"
+        "beq 1f                \n"
+        "ldr r0, =port_pod_running \n"
+        "ldr r0, [r0]          \n"
+        "cbz r0, 1f            \n"
+        "mrs r0, psp           \n"
+        "b pod_svc             \n"
+        "1: b vPortSVCHandler  \n");
+}
+
+__attribute__((used)) static void fault(uint32_t exc_return, uint32_t *psp, const char *kind)
+{
+    uint32_t status = SCB_CFSR;
+    uint32_t address = (status & 0x80U) ? SCB_MMFAR : (status & 0x8000U) ? SCB_BFAR : 0U;
+    uint32_t sp = (uint32_t)psp;
+    uint32_t pc = in_pod_ram(sp) ? psp[6] : 0U;
+
+    /* Only a fault raised by the Pod itself is survivable. */
+    if (!port_pod_running || (exc_return & 8U) == 0) {
+        board_log("KERNEL FAULT: %s CFSR=0x%08lX address=0x%08lX", kind, (unsigned long)status,
+                  (unsigned long)address);
+        board_panic();
+    }
+    SCB_CFSR = status;
+    SCB_HFSR = SCB_HFSR;
+    FPU_FPCCR &= ~(1UL << 0); /* LSPACT: drop the Pod's unsaved FPU registers */
+    pending.fault = kind;
+    pending.address = address;
+    pending.pc = pc;
+    raise_pod_event();
+}
+
+#define FAULT_HANDLER(name, kind)                                                              \
+    static const char name##_kind[] __attribute__((used)) = kind;                              \
+    __attribute__((naked)) void name(void)                                                     \
+    {                                                                                          \
+        __asm volatile("mov r0, lr \n mrs r1, psp \n ldr r2, =" #name "_kind \n b fault");     \
+    }
+
+FAULT_HANDLER(HardFault_Handler, "hard fault")
+FAULT_HANDLER(MemManage_Handler, "memory access violation")
+FAULT_HANDLER(BusFault_Handler, "bus fault")
+FAULT_HANDLER(UsageFault_Handler, "illegal instruction")
+
+void xPortSysTickHandler(void);
+void SysTick_Handler(void)
+{
+    xPortSysTickHandler();
+}
