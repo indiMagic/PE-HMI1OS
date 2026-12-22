@@ -270,7 +270,19 @@ void port_sandbox_init(void)
     nvic_enable(POD_EVENT_IRQn);
 }
 
-/* The Pod sees its own copy in the slot (read, execute), its RAM and its frame. */
+/* Small Pods run from internal SRAM: the S7G2 has no cache, and code fetched from the 16-bit SDRAM
+ * is several times slower. The Pod RAM area is split: the lower half is the Pod's RAM, the upper half
+ * (one 128 KB MPU region) holds its code. Larger Pods run from the SDRAM slot. */
+#define FAST_CODE_ADDR (POD_RAM_ADDR + POD_RAM_SIZE / 2U)
+#define FAST_CODE_SIZE (POD_RAM_SIZE / 2U)
+
+uint32_t port_pod_fast(uint32_t stored_size, uint32_t ram_size, uint8_t **base)
+{
+    *base = (uint8_t *)FAST_CODE_ADDR;
+    return stored_size <= FAST_CODE_SIZE && ram_size <= POD_RAM_SIZE / 2U ? FAST_CODE_SIZE : 0U;
+}
+
+/* The Pod sees its code (read, execute), its RAM and its frame. */
 uint32_t port_pod_protect(const void *code, uint32_t bytes, uint32_t wanted_ram)
 {
     MPU_CTRL = 0;
@@ -280,14 +292,20 @@ uint32_t port_pod_protect(const void *code, uint32_t bytes, uint32_t wanted_ram)
             region_off(i);
         }
         code_addr = code_size = ram_size = 0;
+    } else if ((uint32_t)code == FAST_CODE_ADDR) {
+        code_addr = (uint32_t)code;
+        code_size = bytes;
+        region(0, FAST_CODE_ADDR, FAST_CODE_SIZE, AP_READ_ONLY, true);
+        region(1, POD_RAM_ADDR, POD_RAM_SIZE / 2U, AP_FULL, false);
+        region(2, POD_FRAME_ADDR, POD_FRAME_SIZE, AP_FULL, false);
+        ram_size = POD_RAM_SIZE / 2U;
+        (void)wanted_ram;
     } else {
         code_addr = (uint32_t)code;
         code_size = bytes;
         region(0, POD_SLOT_ADDR, POD_SLOT_SIZE, AP_READ_ONLY, true);
-        ram_size = wanted_ram < POD_RAM_SIZE ? POD_RAM_SIZE : wanted_ram; /* one region: the whole area */
-        if (ram_size > POD_RAM_SIZE) {
-            ram_size = POD_RAM_SIZE;
-        }
+        ram_size = POD_RAM_SIZE; /* one region: the whole area */
+        (void)wanted_ram;
         region(1, POD_RAM_ADDR, POD_RAM_SIZE, AP_FULL, false);
         region(2, POD_FRAME_ADDR, POD_FRAME_SIZE, AP_FULL, false);
     }

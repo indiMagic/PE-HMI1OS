@@ -148,6 +148,13 @@ __attribute__((weak)) const uint8_t *port_pod_exec(const uint8_t *image, uint32_
     (void)size;
     return image;
 }
+__attribute__((weak)) uint32_t port_pod_fast(uint32_t stored_size, uint32_t ram_size, uint8_t **base)
+{
+    (void)stored_size;
+    (void)ram_size;
+    *base = NULL;
+    return 0;
+}
 
 /* Checks the image in a flash place; NULL if it can be launched. */
 static const char *stored_pod_error(uint32_t index, const uint8_t **image, kpod_header_t *h)
@@ -191,15 +198,33 @@ static void run_pod(uint32_t index)
     }
     memcpy(name, h.name, sizeof name);
     notice[0] = '\0';
-    /* Code stays in flash (or is copied to where it runs); the Pod's RAM area is prepared. */
-    image = port_pod_exec(image, h.image_size);
+    /* The whole area, not only this Pod's share: nothing of any earlier run is left. */
+    memset(ram, 0, ram_room);
+    /* A small Pod may run from a faster place the board offers: it is copied there with its
+     * address table and moved (relocated). Otherwise the code stays in flash, or the board copies
+     * it to where it runs. */
+    uint32_t room;
+    (void)port_pod_store(index, &room);
+    const uint32_t stored = kpod_stored_size(image, room);
+    uint8_t *fast = NULL;
+    if (stored > h.image_size && port_pod_fast(stored, h.ram_size, &fast) >= stored) {
+        memcpy(fast, image, stored);
+        if (kpod_relocate(fast, stored, (uint32_t)(uintptr_t)fast) == NULL) {
+            image = fast;
+            memcpy(&h, image, sizeof h); /* the entry point moved with the code */
+        } else {
+            memset(fast, 0, stored);
+            fast = NULL;
+        }
+    }
+    if (fast == NULL) {
+        image = port_pod_exec(image, h.image_size);
+    }
     if (image == NULL) {
         port_log("Pod could not be loaded");
         return;
     }
     const uint32_t ram_given = port_pod_protect(image, h.image_size, h.ram_size);
-    /* The whole area, not only this Pod's share: nothing of any earlier run is left. */
-    memset(ram, 0, ram_room);
     uint8_t *frame;
     uint32_t frame_size;
     port_pod_frame(&frame, &frame_size);

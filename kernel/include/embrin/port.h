@@ -176,5 +176,11 @@ void port_net_configure(bool dhcp, uint32_t ip, uint32_t mask, uint32_t gateway,
  * The weak default returns "image". A board that copies the Pod somewhere (to RAM) does it here. */
 uint32_t port_pod_link(const uint8_t *image);
 const uint8_t *port_pod_exec(const uint8_t *image, uint32_t size);
+/* A faster place to run a small Pod from, such as internal RAM on a board whose Pods otherwise run
+ * from external memory (since interface 0.12). Returns the room there and sets *base if a Pod whose
+ * stored image (with its address table) is stored_size bytes, using ram_size bytes of RAM, can run
+ * there; 0 if not. The kernel copies and relocates the Pod; port_pod_protect then sees its code at
+ * *base. The weak default offers none. */
+uint32_t port_pod_fast(uint32_t stored_size, uint32_t ram_size, uint8_t **base);
 
 #endif
