@@ -30,8 +30,12 @@ touch (a touch was reported), eMMC (1 GB used of the 2 GB part, byte addressing,
 Home start, and the file area is made. Found on the way:
 - The vector table cannot be read as data at address 0 (it reads 0): the FreeRTOS CM7 port line that
   reloads MSP from VTOR was changed to use `_estack` (marked in `third_party/FreeRTOS/.../port.c`).
+- The screen stayed black: graphics plane 2 (unused) resets to DISPSEL = 0, which paints its own
+  background colour (black) over everything. GR2_AB1 must be 1 (pass the layer below through).
+- The PLL multiplier field is 0x13 for x10.0 and +1 per half step (x20 = 0x27); the "CPU 240 MHz" log
+  line is a constant, so a wrong value does not show there.
 - A 2 GB eMMC reports SEC_COUNT 0 and uses byte addressing; R1b busy ends are seen on SDD0MON, not ACEND.
-Not yet checked by eye: the picture position, LED levels and touch axes (see the list below).
+The screen shows the picture. Not yet checked by eye: the picture position, colours and touch axes.
 
 | Part | State | File |
 |---|---|---|

@@ -67,6 +67,9 @@ static void glcdc_start(void)
     GLCDC_GR1_AB2 = (V_BACK << 16) | HEIGHT;
     GLCDC_GR1_AB3 = (H_BACK << 16) | WIDTH;
     GLCDC_GR1_BASE = 0;
+    /* Graphics 2 comes after graphics 1 and is not used: it must pass the layer below through. Its
+     * reset value (DISPSEL = 0) shows its own background colour, black, over everything (58.2.16). */
+    GLCDC_GR2_AB1 = 1;
 
     GLCDC_OUT_BRIGHT1 = 0x200;                  /* the reset values read back as 0 here; the demo has these */
     GLCDC_OUT_BRIGHT2 = 0x02000200;
@@ -90,6 +93,7 @@ static void glcdc_start(void)
 
     GLCDC_OUT_VLATCH = 1;
     GLCDC_GR1_VEN = 1;
+    GLCDC_GR2_VEN = 1;
     GLCDC_BG_EN = (1UL << 16) | (1UL << 8) | 1U; /* run, and take the settings at the next frame */
 }
 
