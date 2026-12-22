@@ -51,10 +51,10 @@ static void glcdc_start(void)
     GLCDC_PANEL_CLK = (1UL << 8) | 8U;          /* PLL output / 8, not yet on */
     GLCDC_PANEL_CLK = (1UL << 8) | (1UL << 6) | 8U;
 
-    GLCDC_BG_PERI = ((V_TOTAL - 1U) << 16) | (H_TOTAL - 1U);
+    GLCDC_BG_PERI = (V_TOTAL << 16) | H_TOTAL;     /* as the working Renesas demo writes it */
     GLCDC_BG_SYNC = (1UL << 16) | 1U;
-    GLCDC_BG_VSIZE = ((V_SYNC + V_BACK) << 16) | HEIGHT;
-    GLCDC_BG_HSIZE = ((H_SYNC + H_BACK) << 16) | WIDTH;
+    GLCDC_BG_VSIZE = ((V_BACK + 1U) << 16) | HEIGHT;
+    GLCDC_BG_HSIZE = ((H_BACK + 1U) << 16) | WIDTH;
     GLCDC_BG_BGC = 0;
 
     GLCDC_GR1_FLMRD = 1;
@@ -64,10 +64,13 @@ static void glcdc_start(void)
     GLCDC_GR1_FLM5 = ((HEIGHT - 1U) << 16) | (WIDTH * 2U / 64U - 1U);
     GLCDC_GR1_FLM6 = 0;                         /* RGB565 */
     GLCDC_GR1_AB1 = 2;                          /* show this layer */
-    GLCDC_GR1_AB2 = ((V_SYNC + V_BACK) << 16) | HEIGHT;
-    GLCDC_GR1_AB3 = ((H_SYNC + H_BACK) << 16) | WIDTH;
+    GLCDC_GR1_AB2 = (V_BACK << 16) | HEIGHT;
+    GLCDC_GR1_AB3 = (H_BACK << 16) | WIDTH;
     GLCDC_GR1_BASE = 0;
 
+    GLCDC_OUT_BRIGHT1 = 0x200;                  /* the reset values read back as 0 here; the demo has these */
+    GLCDC_OUT_BRIGHT2 = 0x02000200;
+    GLCDC_OUT_CONTRAST = 0x00808080;
     GLCDC_OUT_SET = 0;                          /* parallel RGB888 */
     GLCDC_OUT_CLKPHASE = 0;
     /* TCON (manual 58.2.50 to 58.2.55). The board wires TCON0 = HSYNC (P3_15), TCON1 = VSYNC (P3_14),
@@ -77,10 +80,10 @@ static void glcdc_start(void)
     GLCDC_TCON_TIM = 0;
     GLCDC_TCON_STVA1 = V_SYNC;                          /* VSYNC: no delay, 10 lines */
     GLCDC_TCON_STHA1 = H_SYNC;                          /* HSYNC: no delay, 20 pixels */
-    GLCDC_TCON_STVB1 = ((V_SYNC + V_BACK - 1U) << 16) | HEIGHT; /* DE rows */
-    GLCDC_TCON_STHB1 = ((H_SYNC + H_BACK - 1U) << 16) | WIDTH;  /* DE columns */
+    GLCDC_TCON_STVB1 = (V_BACK << 16) | HEIGHT; /* DE rows */
+    GLCDC_TCON_STHB1 = (H_BACK << 16) | WIDTH;  /* DE columns */
     GLCDC_TCON_STVA2 = (1UL << 4) | 2U;                 /* pin TCON0 selects STHA; INV here makes VSYNC (STVA) active low */
-    GLCDC_TCON_STVB2 = (1UL << 4) | 0U;                 /* pin TCON1: STVA, active low */
+    GLCDC_TCON_STVB2 = 0U;                              /* pin TCON1: STVA (polarity from STVA2) */
     GLCDC_TCON_STHA2 = (1UL << 4) | 7U;                 /* pin TCON2: DE; INV here makes the STHA signal (HSYNC) active low */
     GLCDC_TCON_STHB2 = 0;
     GLCDC_TCON_DE = 0;                          /* DE active high */

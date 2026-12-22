@@ -28,7 +28,7 @@ bool board_clock_init(void)
         return false;
     }
     SYS_PLLCR = 1;                   /* the PLL must be stopped to set it up */
-    SYS_PLLCCR = (uint16_t)((20U << 8) | (0U << 4) | 1U); /* PLLMUL = x20.0 (2*20-20), main clock, input /2 */
+    SYS_PLLCCR = (uint16_t)((39U << 8) | (0U << 4) | 1U); /* PLLMUL = x20.0 (0x13 is x10.0, +1 per half step: 0x27), main clock, input /2 (9.2.4) */
     SYS_PLLCR = 0;
     guard = 2000000;
     while ((SYS_OSCSF & OSCSF_PLLSF) == 0 && --guard) {
