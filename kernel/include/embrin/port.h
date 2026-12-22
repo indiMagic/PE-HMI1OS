@@ -204,5 +204,30 @@ void port_wifi_configure(const char *ssid, const char *password);
 /* True if port_net_* report a wireless link (Home then shows a Wi-Fi symbol instead of the
  * Ethernet one). The weak default says false. */
 bool port_net_wireless(void);
+/* Wi-Fi settings (since interface 0.13). Each call returns at once; the weak defaults say "no Wi-Fi".
+ * port_wifi_scan: starts looking for networks (starts the driver if needed); false without Wi-Fi.
+ * port_wifi_results: copies up to "max" networks found, strongest first; returns how many, or -1
+ *   while the scan runs (or none was started).
+ * port_wifi_join: joins this network now, leaving the one before; an empty ssid leaves it and
+ *   joins none (forget). The caller saves the choice in embrin.cfg itself.
+ * port_wifi_state: one of PORT_WIFI_*; copies the network's name to "ssid" (33 bytes) and its
+ *   signal (0-100) to *signal. */
+typedef struct {
+    char ssid[33];
+    uint8_t signal;  /* 0-100 */
+    uint8_t channel;
+    uint8_t secure;  /* 1: needs a password */
+} port_wifi_network_t;
+#define PORT_WIFI_OFF 0        /* no network chosen */
+#define PORT_WIFI_NO_MODULE 1  /* no Wi-Fi module answers */
+#define PORT_WIFI_SEARCHING 2  /* the chosen network is not in range (yet) */
+#define PORT_WIFI_CONNECTING 3 /* joining: checking the password */
+#define PORT_WIFI_ADDRESS 4    /* joined, asking the router for an address */
+#define PORT_WIFI_CONNECTED 5
+#define PORT_WIFI_FAILED 6     /* the last try failed (wrong password?); it tries again */
+bool port_wifi_scan(void);
+int32_t port_wifi_results(port_wifi_network_t *out, uint32_t max);
+bool port_wifi_join(const char *ssid, const char *password);
+uint32_t port_wifi_state(char *ssid, uint32_t *signal);
 
 #endif

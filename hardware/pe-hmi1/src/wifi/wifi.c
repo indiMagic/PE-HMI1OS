@@ -36,7 +36,9 @@
 #define RX_RING 16384U      /* per socket, a power of 2 */
 #define TX_RING 2048U       /* per socket, a power of 2 */
 #define HOST_MAX 64U
-#define JOIN_TIMEOUT_MS 20000U
+#define JOIN_TIMEOUT_MS 12000U
+#define RETRY_MS 5000U
+#define MAX_FOUND 16U
 #define DHCP_TIMEOUT_MS 20000U
 #define SSL_INBUF 16384
 #define SSL_OUTBUF 3500
@@ -60,7 +62,9 @@ typedef struct {
     volatile uint32_t rx_head, rx_tail, tx_head, tx_tail;
 } sock_t;
 
-typedef enum { W_OFF, W_STARTING, W_NO_MODULE, W_JOINING, W_LINK, W_READY } wifi_state_t;
+/* W_IDLE: running, no network chosen. W_SEARCHING: the chosen network was not in the last scan.
+ * W_CONNECTING: joining (password check). W_ADDRESS: joined, DHCP. W_FAILED: the last try failed. */
+typedef enum { W_OFF, W_STARTING, W_NO_MODULE, W_IDLE, W_SEARCHING, W_CONNECTING, W_ADDRESS, W_READY, W_FAILED } wifi_state_t;
 
 static struct {
     char ssid[33];
@@ -72,6 +76,11 @@ static struct {
 
 static volatile wifi_state_t state = W_OFF;
 static volatile bool associated;
+static volatile bool scan_requested, join_requested;
+static char pending_ssid[33], pending_password[65];   /* the network asked for by port_wifi_join */
+static port_wifi_network_t found[MAX_FOUND];
+static volatile int32_t found_count = -1;              /* -1: no scan finished yet */
+static volatile uint32_t signal_now;                   /* 0-100, while connected */
 static uint8_t mac[6];
 static uint32_t my_ip, my_mask, my_gateway; /* first number in the lowest byte */
 static uint32_t time_base_s, time_base_ms;  /* network clock: seconds at board_ms() == time_base_ms */
@@ -131,12 +140,23 @@ static void log_ip(const char *what, uint32_t kernel_ip)
               (unsigned long)(kernel_ip >> 24));
 }
 
+/* The module calls this with 1 when it has associated with the access point, with 0x10
+ * (PEER_FIRST_NODE_JOIN_EVENT) when the WPA2 handshake succeeded, i.e. the password was right, and
+ * with 0 or INVALID_PROFILE when the link is gone. "associated" means usable: on a network with a
+ * password only after the handshake. */
+#define HANDSHAKE_DONE 0x10
 static void on_connect(int value, QOSAL_UINT8 dev, QOSAL_UINT8 *bssid, QOSAL_BOOL bss_conn)
 {
     (void)dev;
     (void)bssid;
     (void)bss_conn;
-    associated = (value == A_TRUE);
+    if (value == A_TRUE) {
+        associated = cfg.password[0] == '\0'; /* an open network has no handshake */
+    } else if (value == HANDSHAKE_DONE) {
+        associated = true;
+    } else {
+        associated = false;
+    }
 }
 
 /* ---- Joining ---- */
@@ -161,23 +181,90 @@ static bool module_start(void)
     return true;
 }
 
-static void scan_and_log(void)
+/* The module reports signal as dB above the noise floor; about 50 is excellent. */
+static uint8_t signal_percent(unsigned rssi) { return (uint8_t)(rssi >= 50U ? 100U : rssi * 2U); }
+
+/* Scans and keeps the named networks, each once (its strongest), strongest first. */
+static void scan(bool log)
 {
     QCOM_BSS_SCAN_INFO *list = NULL;
     QOSAL_INT16 count = 0;
+    port_wifi_network_t got[MAX_FOUND];
+    uint32_t n = 0;
+
     qcom_set_scan(0, NULL);
     if (qcom_get_scan(0, &list, &count) != A_OK || list == NULL) {
-        board_log("Wi-Fi: scan failed");
-        return;
+        count = 0;
     }
-    board_log("Wi-Fi: %d networks in range", (int)count);
-    for (int i = 0; i < count && i < 12; i++) {
-        char name[33];
+    for (int i = 0; i < count; i++) {
         const unsigned len = list[i].ssid_len < 32U ? list[i].ssid_len : 32U;
-        memcpy(name, list[i].ssid, len);
-        name[len] = '\0';
-        board_log("Wi-Fi:   %-32s channel %u, signal %u", name, (unsigned)list[i].channel, (unsigned)list[i].rssi);
+        if (len == 0U || list[i].ssid[0] == 0U) {
+            continue; /* hidden network */
+        }
+        port_wifi_network_t w = {{0}, signal_percent(list[i].rssi), list[i].channel, list[i].security_enabled != 0U};
+        memcpy(w.ssid, list[i].ssid, len);
+        uint32_t j = 0;
+        while (j < n && strcmp(got[j].ssid, w.ssid) != 0) {
+            j++;
+        }
+        if (j < n) {
+            if (w.signal > got[j].signal) {
+                got[j] = w;
+            }
+        } else if (n < MAX_FOUND) {
+            got[n++] = w;
+        }
     }
+    for (uint32_t i = 1; i < n; i++) { /* strongest first */
+        for (uint32_t j = i; j > 0 && got[j].signal > got[j - 1].signal; j--) {
+            const port_wifi_network_t t = got[j];
+            got[j] = got[j - 1];
+            got[j - 1] = t;
+        }
+    }
+    taskENTER_CRITICAL();
+    memcpy(found, got, sizeof got);
+    found_count = (int32_t)n;
+    taskEXIT_CRITICAL();
+    if (log) {
+        board_log("Wi-Fi: %lu networks in range", (unsigned long)n);
+        for (uint32_t i = 0; i < n; i++) {
+            board_log("Wi-Fi:   %-32s channel %u, signal %u%%%s", got[i].ssid, (unsigned)got[i].channel,
+                      (unsigned)got[i].signal, got[i].secure ? ", password" : "");
+        }
+    }
+}
+
+static bool in_range(const char *ssid)
+{
+    for (int32_t i = 0; i < found_count; i++) {
+        if (strcmp(found[i].ssid, ssid) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void sockets_drop(void);
+
+/* A new network was asked for (or none: forget): leave the old one and take the new settings. */
+static void take_join_request(void)
+{
+    taskENTER_CRITICAL();
+    memcpy(cfg.ssid, pending_ssid, sizeof cfg.ssid);
+    memcpy(cfg.password, pending_password, sizeof cfg.password);
+    join_requested = false;
+    taskEXIT_CRITICAL();
+    cfg.configured = cfg.ssid[0] != '\0';
+    sockets_drop();
+    if (associated || state == W_READY || state == W_ADDRESS) {
+        qcom_disconnect(0);
+    }
+    associated = false;
+    my_ip = 0;
+    signal_now = 0;
+    board_log(cfg.configured ? "Wi-Fi: joining \"%s\" as asked in Settings" : "Wi-Fi: network forgotten%s",
+              cfg.configured ? cfg.ssid : "");
 }
 
 static bool join(void)
@@ -199,10 +286,12 @@ static bool join(void)
         return false;
     }
     const uint32_t start = board_ms();
-    while (!associated && board_ms() - start < JOIN_TIMEOUT_MS) {
+    while (!associated && board_ms() - start < JOIN_TIMEOUT_MS && !join_requested) {
         vTaskDelay(100);
     }
     if (!associated) {
+        /* Stop the module's own retries: while it keeps trying, its scans come back empty. */
+        qcom_disconnect(0);
         board_log("Wi-Fi: \"%s\" did not accept the board (name or password wrong, or out of range)", cfg.ssid);
         return false;
     }
@@ -277,6 +366,18 @@ static void sock_release(sock_t *s)
     if (s->fd > 0) {
         qcom_socket_close(s->fd);
         s->fd = 0;
+    }
+}
+
+/* The network went away: every open socket fails. */
+static void sockets_drop(void)
+{
+    for (uint32_t i = 0; socks != NULL && i < SOCKETS; i++) {
+        sock_t *s = &socks[i];
+        if (s->state != S_FREE) {
+            sock_release(s);
+            s->state = s->state == S_CLOSING ? S_FREE : S_FAILED;
+        }
     }
 }
 
@@ -410,26 +511,68 @@ static void wifi_task(void *arg)
         state = W_NO_MODULE;
         vTaskSuspend(NULL);
     }
-    scan_and_log();
-    uint32_t last_clock = 0;
+    qcom_set_connect_callback(0, (void *)on_connect);
+    scan(true);
+    scan_requested = false;
+    state = W_IDLE;
+    uint32_t last_clock = 0, last_signal = 0, next_try = 0;
     for (;;) {
-        if (state != W_READY || !associated) {
-            state = W_JOINING;
+        if (join_requested) {
+            take_join_request();
+            next_try = 0;
+            state = cfg.configured ? W_SEARCHING : W_IDLE;
+        }
+        if (scan_requested) {
+            scan(false);
+            scan_requested = false;
+        }
+        if (!cfg.configured) {
+            state = W_IDLE;
+            (void)ulTaskNotifyTake(pdTRUE, 200);
+            continue;
+        }
+        if (state == W_READY && !associated) { /* the network went away */
+            board_log("Wi-Fi: lost \"%s\"", cfg.ssid);
+            sockets_drop();
             my_ip = 0;
-            if (!join()) {
-                vTaskDelay(5000);
+            signal_now = 0;
+            state = W_SEARCHING;
+            next_try = board_ms() + 1000U;
+        }
+        if (state != W_READY) {
+            if ((int32_t)(board_ms() - next_try) < 0) {
+                (void)ulTaskNotifyTake(pdTRUE, 100); /* scans and new choices are still served */
                 continue;
             }
-            state = W_LINK;
+            scan(false);
+            const bool seen = in_range(cfg.ssid);
+            state = seen ? W_CONNECTING : W_SEARCHING; /* a hidden network is tried all the same */
+            if (!join()) {
+                state = seen ? W_FAILED : W_SEARCHING;
+                next_try = board_ms() + RETRY_MS;
+                continue;
+            }
+            state = W_ADDRESS;
             if (!get_address()) {
-                vTaskDelay(2000);
+                qcom_disconnect(0);
+                associated = false;
+                state = W_FAILED;
+                next_try = board_ms() + RETRY_MS;
                 continue;
             }
             state = W_READY;
+            last_signal = 0;
         }
         if (board_ms() - last_clock > (time_base_s == 0U ? 2000U : 3600000U)) {
             last_clock = board_ms();
             update_clock();
+        }
+        if (board_ms() - last_signal > 2000U) {
+            last_signal = board_ms();
+            QOSAL_UINT8 rssi = 0;
+            if (qcom_sta_get_rssi(0, &rssi) == A_OK) {
+                signal_now = signal_percent(rssi);
+            }
         }
         bool busy = false;
         for (uint32_t i = 0; i < SOCKETS; i++) {
@@ -525,7 +668,7 @@ bool wifi_status(port_net_t *out)
         out->mask = my_mask;
         out->gateway = my_gateway;
     } else {
-        out->state = (state == W_LINK && associated) ? PORT_NET_LINK : PORT_NET_NO_LINK;
+        out->state = (state == W_ADDRESS && associated) ? PORT_NET_LINK : PORT_NET_NO_LINK;
     }
     if (out->state != PORT_NET_NO_LINK) {
         out->speed_mbit = 54;
@@ -622,5 +765,84 @@ int32_t wifi_sock(uint32_t op, int32_t handle, void *buf, uint32_t len, uint32_t
         return 0;
     default:
         return PORT_SOCK_ERR;
+    }
+}
+
+/* ---- Wi-Fi settings (port_wifi_*) ---- */
+
+bool wifi_scan_start(void)
+{
+    if (!wifi_start() || state == W_NO_MODULE) {
+        return false;
+    }
+    found_count = -1;
+    scan_requested = true;
+    if (task != NULL) {
+        xTaskNotifyGive(task);
+    }
+    return true;
+}
+
+int32_t wifi_results(port_wifi_network_t *out, uint32_t max)
+{
+    if (scan_requested || found_count < 0) {
+        return -1;
+    }
+    taskENTER_CRITICAL();
+    uint32_t n = (uint32_t)found_count < max ? (uint32_t)found_count : max;
+    memcpy(out, found, n * sizeof *out);
+    taskEXIT_CRITICAL();
+    return (int32_t)n;
+}
+
+bool wifi_join(const char *ssid, const char *password)
+{
+    if (ssid == NULL || strlen(ssid) > 32U || (password != NULL && strlen(password) > 64U)) {
+        return false;
+    }
+    taskENTER_CRITICAL();
+    memset(pending_ssid, 0, sizeof pending_ssid);
+    memset(pending_password, 0, sizeof pending_password);
+    memcpy(pending_ssid, ssid, strlen(ssid));
+    if (password != NULL) {
+        memcpy(pending_password, password, strlen(password));
+    }
+    join_requested = true;
+    taskEXIT_CRITICAL();
+    cfg.configured = ssid[0] != '\0'; /* Home shows the network symbol at once */
+    if (!wifi_start() || state == W_NO_MODULE) {
+        return false;
+    }
+    if (task != NULL) {
+        xTaskNotifyGive(task);
+    }
+    return true;
+}
+
+uint32_t wifi_state(char *ssid, uint32_t *signal)
+{
+    strcpy(ssid, join_requested ? pending_ssid : cfg.ssid);
+    *signal = state == W_READY ? signal_now : 0U;
+    if (join_requested) {
+        return ssid[0] == '\0' ? PORT_WIFI_OFF : PORT_WIFI_SEARCHING;
+    }
+    switch (state) {
+    case W_NO_MODULE:
+        return PORT_WIFI_NO_MODULE;
+    case W_OFF:
+    case W_STARTING:
+        return cfg.configured ? PORT_WIFI_SEARCHING : PORT_WIFI_OFF;
+    case W_IDLE:
+        return PORT_WIFI_OFF;
+    case W_SEARCHING:
+        return PORT_WIFI_SEARCHING;
+    case W_CONNECTING:
+        return PORT_WIFI_CONNECTING;
+    case W_ADDRESS:
+        return PORT_WIFI_ADDRESS;
+    case W_READY:
+        return associated ? PORT_WIFI_CONNECTED : PORT_WIFI_SEARCHING;
+    default:
+        return PORT_WIFI_FAILED;
     }
 }

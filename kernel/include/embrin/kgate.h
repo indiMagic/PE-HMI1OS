@@ -33,6 +33,7 @@
 #define KG_CALL_SOCK 19        /* since 0.10 */
 #define KG_CALL_RANDOM 20      /* since 0.10 */
 #define KG_CALL_CONFIG 21      /* since 0.11 */
+#define KG_CALL_WIFI 22        /* since 0.12 */
 
 /* Operations of KG_CALL_MEDIA: movie files (.emv and .avi) on a memory card or USB drive, in its top
  * folder and its "movies" folder. Append only. */
@@ -334,5 +335,44 @@ typedef struct {
 } kg_config_t;
 /* Returns the result of the operation, or a negative number. */
 int32_t kg_config(uint32_t op, void *buf, uint32_t len, uint32_t arg);
+
+/* Since 0.12: Wi-Fi. Every Pod may scan and read the state; only the Settings Pod may join or forget
+ * (it also saves the choice in embrin.cfg with kg_config). Append only. */
+#define KG_WIFI_SCAN 0    /* starts looking for networks; 0, or negative without Wi-Fi */
+#define KG_WIFI_RESULTS 1 /* "buf": room for "len" kg_wifi_network_t; returns how many, or KG_WIFI_BUSY */
+#define KG_WIFI_STATE 2   /* "buf": a kg_wifi_state_t; returns its state */
+#define KG_WIFI_JOIN 3    /* "buf": a kg_wifi_join_t; joins now (Settings only) */
+#define KG_WIFI_FORGET 4  /* leaves the network and joins none (Settings only) */
+#define KG_WIFI_BUSY (-2) /* the scan is still running */
+#define KG_WIFI_OFF 0        /* no network chosen */
+#define KG_WIFI_NO_MODULE 1  /* no Wi-Fi on this board, or it does not answer */
+#define KG_WIFI_SEARCHING 2  /* the chosen network is not in range (yet) */
+#define KG_WIFI_CONNECTING 3 /* joining: checking the password */
+#define KG_WIFI_ADDRESS 4    /* joined, asking the router for an address */
+#define KG_WIFI_CONNECTED 5
+#define KG_WIFI_FAILED 6     /* the last try failed (wrong password?); it tries again */
+typedef struct {
+    char ssid[33];
+    uint8_t signal; /* 0-100 */
+    uint8_t channel;
+    uint8_t secure; /* 1: needs a password */
+} kg_wifi_network_t;
+typedef struct {
+    uint32_t state;  /* KG_WIFI_OFF .. KG_WIFI_FAILED */
+    uint32_t signal; /* 0-100 while connected */
+    char ssid[36];   /* the chosen network */
+} kg_wifi_state_t;
+typedef struct {
+    char ssid[36];
+    char password[68]; /* empty for an open network */
+} kg_wifi_join_t;
+typedef struct {
+    uint32_t op;  /* KG_WIFI_ */
+    uint32_t buf; /* address in the Pod's RAM */
+    uint32_t len;
+    uint32_t arg;
+} kg_wifi_t;
+/* Returns the result of the operation, or a negative number. */
+int32_t kg_wifi(uint32_t op, void *buf, uint32_t len);
 
 #endif

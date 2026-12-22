@@ -20,5 +20,9 @@ bool wifi_enabled(void);
 bool wifi_status(port_net_t *out);
 uint32_t wifi_time(void);
 int32_t wifi_sock(uint32_t op, int32_t handle, void *buf, uint32_t len, uint32_t arg);
+bool wifi_scan_start(void);
+int32_t wifi_results(port_wifi_network_t *out, uint32_t max);
+bool wifi_join(const char *ssid, const char *password);
+uint32_t wifi_state(char *ssid, uint32_t *signal);
 
 #endif

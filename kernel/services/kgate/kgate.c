@@ -398,6 +398,69 @@ static int32_t pod_sock(const kgate_pod_t *pod, uint32_t ptr)
     return port_sock(r.op, r.handle, NULL, 0, 0);
 }
 
+/* Wi-Fi for the Pod (since 0.12): scan and state for every Pod, join and forget for Settings only. */
+_Static_assert(sizeof(kg_wifi_network_t) == sizeof(port_wifi_network_t), "Wi-Fi network records differ");
+static int32_t pod_wifi(const kgate_pod_t *pod, uint32_t ptr)
+{
+    const kg_wifi_t *r = (const kg_wifi_t *)(const void *)pod_ptr(pod, ptr, sizeof *r);
+    if (r == NULL || (ptr & 3U) != 0) {
+        return -1;
+    }
+    const kg_wifi_t a = *r;
+    const bool settings = strcmp(pod->name, "Settings") == 0;
+    switch (a.op) {
+    case KG_WIFI_SCAN:
+        return port_wifi_scan() ? 0 : -1;
+    case KG_WIFI_RESULTS: {
+        enum { MAX = 16 };
+        port_wifi_network_t list[MAX];
+        const uint32_t room = a.len < MAX ? a.len : MAX;
+        uint8_t *out = (uint8_t *)(uintptr_t)pod_ptr(pod, a.buf, room * sizeof list[0]);
+        if (out == NULL) {
+            return -1;
+        }
+        const int32_t n = port_wifi_results(list, room);
+        if (n < 0) {
+            return KG_WIFI_BUSY;
+        }
+        memcpy(out, list, (uint32_t)n * sizeof list[0]);
+        return n;
+    }
+    case KG_WIFI_STATE: {
+        kg_wifi_state_t *out = (kg_wifi_state_t *)(uintptr_t)pod_ptr(pod, a.buf, sizeof(kg_wifi_state_t));
+        if (out == NULL || (a.buf & 3U) != 0) {
+            return -1;
+        }
+        kg_wifi_state_t st;
+        memset(&st, 0, sizeof st);
+        st.state = port_wifi_state(st.ssid, &st.signal);
+        memcpy(out, &st, sizeof st);
+        return (int32_t)st.state;
+    }
+    case KG_WIFI_JOIN: {
+        const kg_wifi_join_t *in = (const kg_wifi_join_t *)(const void *)pod_ptr(pod, a.buf, sizeof(kg_wifi_join_t));
+        if (!settings || in == NULL) {
+            return -1;
+        }
+        kg_wifi_join_t j = *in;
+        j.ssid[sizeof j.ssid - 1U] = '\0';
+        j.password[sizeof j.password - 1U] = '\0';
+        if (j.ssid[0] == '\0' || strlen(j.ssid) > 32U || strlen(j.password) > 64U ||
+            (j.password[0] != '\0' && strlen(j.password) < 8U)) {
+            return -1;
+        }
+        return port_wifi_join(j.ssid, j.password) ? 0 : -1;
+    }
+    case KG_WIFI_FORGET:
+        if (!settings) {
+            return -1;
+        }
+        return port_wifi_join("", "") ? 0 : -1;
+    default:
+        return -1;
+    }
+}
+
 /* Random bytes for the Pod, written only into memory the Pod owns. */
 static int32_t pod_random(const kgate_pod_t *pod, uint32_t ptr, uint32_t len)
 {
@@ -549,6 +612,9 @@ kgate_action_t kgate_call(const kgate_pod_t *pod, uint32_t number, uint32_t a0, 
         return KGATE_DONE;
     case KG_CALL_CONFIG:
         *result = (uint32_t)pod_config(pod, a0);
+        return KGATE_DONE;
+    case KG_CALL_WIFI:
+        *result = (uint32_t)pod_wifi(pod, a0);
         return KGATE_DONE;
     case KG_CALL_RANDOM:
         *result = (uint32_t)pod_random(pod, a0, a1);

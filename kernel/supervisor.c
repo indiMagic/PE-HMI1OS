@@ -145,6 +145,15 @@ static uint32_t pod_touch(void)
 /* Since interface 0.13: boards with Wi-Fi say so; Home shows the Wi-Fi symbol then. */
 __attribute__((weak)) bool port_net_wireless(void) { return false; }
 __attribute__((weak)) void port_wifi_configure(const char *ssid, const char *password) { (void)ssid; (void)password; }
+__attribute__((weak)) bool port_wifi_scan(void) { return false; }
+__attribute__((weak)) int32_t port_wifi_results(port_wifi_network_t *out, uint32_t max) { (void)out; (void)max; return -1; }
+__attribute__((weak)) bool port_wifi_join(const char *ssid, const char *password) { (void)ssid; (void)password; return false; }
+__attribute__((weak)) uint32_t port_wifi_state(char *ssid, uint32_t *signal)
+{
+    ssid[0] = '\0';
+    *signal = 0;
+    return PORT_WIFI_NO_MODULE;
+}
 __attribute__((weak)) uint32_t port_pod_link(const uint8_t *image) { return (uint32_t)(uintptr_t)image; }
 __attribute__((weak)) const uint8_t *port_pod_exec(const uint8_t *image, uint32_t size)
 {
@@ -432,7 +441,20 @@ static void supervisor(void *arg)
             usb_checked = os_time_ms();
             home_set_usb(port_usb_attached(true));
             port_net_t net;
-            home_set_net(!port_net_enabled() ? 0 : port_net_status(&net) && net.state == PORT_NET_READY ? 2 : 1);
+            if (port_net_wireless()) {
+                char ssid[33];
+                uint32_t signal;
+                const uint32_t st = port_wifi_state(ssid, &signal);
+                home_set_wifi(st == PORT_WIFI_CONNECTED ? (signal < 35U ? HOME_WIFI_WEAK : signal < 65U ? HOME_WIFI_MEDIUM : HOME_WIFI_STRONG)
+                              : st == PORT_WIFI_SEARCHING ? HOME_WIFI_SEARCHING
+                              : (st == PORT_WIFI_CONNECTING || st == PORT_WIFI_ADDRESS) ? HOME_WIFI_CONNECTING
+                                                                                     : HOME_WIFI_OFF);
+                if (port_net_enabled()) {
+                    (void)port_net_status(&net); /* starts the driver, as Ethernet does */
+                }
+            } else {
+                home_set_net(!port_net_enabled() ? 0 : port_net_status(&net) && net.state == PORT_NET_READY ? 2 : 1);
+            }
         }
         const int page = home_page();
         int icon = home_input(touch.down, touch.x, touch.y, os_time_ms());

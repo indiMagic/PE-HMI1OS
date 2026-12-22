@@ -180,6 +180,10 @@ bool port_usb_attached(bool watch)
 }
 bool port_net_enabled(void) { return wifi_enabled(); }
 bool port_net_wireless(void) { return true; }
+bool port_wifi_scan(void) { return wifi_scan_start(); }
+int32_t port_wifi_results(port_wifi_network_t *out, uint32_t max) { return wifi_results(out, max); }
+bool port_wifi_join(const char *ssid, const char *password) { return wifi_join(ssid, password); }
+uint32_t port_wifi_state(char *ssid, uint32_t *signal) { return wifi_state(ssid, signal); }
 bool port_net_status(port_net_t *out) { return wifi_status(out); }
 /* The module keeps its connection to the network between Pods; nothing is taken down. */
 void port_net_stop(void) {}

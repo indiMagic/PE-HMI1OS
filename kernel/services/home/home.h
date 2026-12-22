@@ -29,6 +29,17 @@ typedef enum {
 home_frame_t home_draw(void);
 /* The network symbol in the top bar: 0 hidden, 1 no address yet (grey), 2 address given (blue). */
 void home_set_net(int state);
+/* Boards with Wi-Fi: the Wi-Fi symbol instead, one of HOME_WIFI_* (-1 hides it). */
+#define HOME_WIFI_OFF 0        /* no network, failed or no module: grey with a red cross */
+#define HOME_WIFI_SEARCHING 1
+#define HOME_WIFI_CONNECTING 2 /* joining or getting an address */
+#define HOME_WIFI_WEAK 3       /* connected, by signal */
+#define HOME_WIFI_MEDIUM 4
+#define HOME_WIFI_STRONG 5
+#define HOME_WIFI_W 34
+#define HOME_WIFI_H 28
+extern const uint16_t home_wifi_icons[6][HOME_WIFI_W * HOME_WIFI_H];
+void home_set_wifi(int icon);
 /* Shows or hides the USB badge in the top bar. */
 void home_set_usb(bool attached);
 /* The page being shown or moved to, from 0. */

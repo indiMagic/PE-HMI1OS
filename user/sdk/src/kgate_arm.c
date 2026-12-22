@@ -223,6 +223,13 @@ int32_t kg_config(uint32_t op, void *buf, uint32_t len, uint32_t arg)
     return (int32_t)kg_call(KG_CALL_CONFIG, (uint32_t)&r, 0);
 }
 
+int32_t kg_wifi(uint32_t op, void *buf, uint32_t len)
+{
+    const kg_wifi_t r = {op, (uint32_t)buf, len, 0};
+
+    return (int32_t)kg_call(KG_CALL_WIFI, (uint32_t)&r, 0);
+}
+
 int32_t kg_random(void *buf, uint32_t len) { return (int32_t)kg_call(KG_CALL_RANDOM, (uint32_t)buf, len); }
 
 int32_t kg_sock(uint32_t op, int32_t handle, void *buf, uint32_t len, uint32_t arg)

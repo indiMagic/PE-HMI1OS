@@ -2,8 +2,6 @@
 
 #include <string.h>
 
-#include "embrin/port.h"
-
 #define COLUMNS 4
 #define ICON KPOD_ICON_SIDE
 #define ICON_RADIUS 23
@@ -48,6 +46,16 @@ void home_set_net(int state)
 {
     if (state != net_state) {
         net_state = state;
+        full = true;
+    }
+}
+
+static int wifi_icon = -1; /* HOME_WIFI_*, or -1 */
+
+void home_set_wifi(int icon)
+{
+    if (icon != wifi_icon) {
+        wifi_icon = icon;
         full = true;
     }
 }
@@ -204,18 +212,15 @@ home_frame_t home_draw(void)
         for (int bar = 0; bar < 3; bar++) {
             gfx_fill(screen, (gfx_rect_t){screen.w - 52, 13 + bar * 10, 30, 4}, LINK);
         }
-        if (net_state != 0) {
-            /* Ethernet: a box on top joined to three below. Wi-Fi: three arcs over a dot. */
-            static const char *const wired[11] = {
+        const int net_left = screen.w - 52 - 24 - 23 * 2 - 16 - 17 * 2;
+        if (wifi_icon >= 0 && wifi_icon <= HOME_WIFI_STRONG) { /* Wi-Fi: the state's picture */
+            gfx_blit(screen, net_left, 8, HOME_WIFI_W, HOME_WIFI_H, HOME_WIFI_W, home_wifi_icons[wifi_icon]);
+        } else if (net_state != 0) { /* Ethernet: a box on top joined to three below */
+            static const char *const symbol[11] = {
                 "......#####......", "......#####......", "......#####......", "........#........",
                 "........#........", "..#############..", "..#.....#.....#..", "..#.....#.....#..",
                 ".###...###...###.", ".###...###...###.", ".###...###...###."};
-            static const char *const wireless[11] = {
-                ".....#######.....", "...###########...", ".####.......####.", "###...#####...###",
-                "#...#########...#", "...###.....###...", "......#####......", ".....#######.....",
-                ".................", ".......###.......", ".......###......."};
-            const char *const *symbol = port_net_wireless() ? wireless : wired;
-            const int scale = 2, left = screen.w - 52 - 24 - 23 * scale - 16 - 17 * scale, top = 12;
+            const int scale = 2, left = net_left, top = 12;
             const uint16_t colour = net_state == 2 ? LINK : GFX_RGB(160, 160, 170);
             for (int row = 0; row < 11; row++) {
                 for (int col = 0; col < 17; col++) {

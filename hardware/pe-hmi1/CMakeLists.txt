@@ -72,6 +72,7 @@ add_executable(embrinos
     ${K}/services/graphics/graphics.c
     ${K}/services/graphics/font/inter.c
     ${K}/services/home/home.c
+    ${K}/services/home/wifi_icons.c
     ${K}/services/media/media.c
     ${K}/services/storage/fat.c
     ${K}/services/storage/files.c
