@@ -133,7 +133,10 @@ void port_display_present_rows(uint16_t y, uint16_t rows)
     }
     uint32_t from = top < last_top ? top : last_top; /* this buffer also missed the last update */
     uint32_t to = end > last_end ? end : last_end;
-    memcpy(scan[back] + from * WIDTH, canvas + from * WIDTH, (to - from) * WIDTH * 2U);
+    if (to > from && !port_gfx_copy(scan[back], WIDTH, HEIGHT, 0, (int)from, WIDTH, (int)(to - from),
+                                    canvas + from * WIDTH, WIDTH)) {
+        memcpy(scan[back] + from * WIDTH, canvas + from * WIDTH, (to - from) * WIDTH * 2U);
+    }
     last_top = top;
     last_end = end;
     dsb();

@@ -51,6 +51,16 @@ The screen shows the picture. Not yet checked by eye: the picture position, colo
 | Pod store, `embrin.cfg` copies and file area on the eMMC | written, not run | `src/store.c` |
 | Ethernet (KSZ8091, ETHERC1), USB, audio (DAC + WM9001), RNG, sensors | not written | functions answer "not available" |
 
+### Vendor code
+
+With the user's approval (the project rule asks for it), the TES D/AVE 2D driver from Renesas FSP is
+in `third_party/dave2d` (Renesas Open License v1.0, use with Renesas devices only). Its d1 layer for
+this board is `src/dave_port.c`; `src/gfx2d.c` offers it to the kernel as `port_gfx_fill` /
+`port_gfx_copy` (driver interface 0.12). **Not working yet**: the engine stops with a framebuffer
+bus error on the first drawing, then switches itself off and the kernel draws in software. Known:
+it cannot read the high-speed SRAM (display lists are in SRAM0, `.gpx_ram`); a J-Link reset does
+not reset it (`recover()` stops it as in manual 56.10).
+
 ### How Pods are stored and run
 
 The eMMC cannot be read through a pointer, so `store.c` keeps the 30 Pod places (64 KB each) and the two

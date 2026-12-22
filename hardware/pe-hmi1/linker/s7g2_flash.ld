@@ -9,6 +9,7 @@ MEMORY
 }
 
 STACK_SIZE = 8K;
+GPX_RAM_SIZE = 64K; /* for the 2D engine's display lists: it cannot read the high-speed SRAM at 0x1FFE0000 */
 
 SECTIONS
 {
@@ -46,6 +47,12 @@ SECTIONS
     } > SRAM
 
     .heap (NOLOAD) : { . = ALIGN(8); end = .; PROVIDE(_end = .); }  > SRAM
+    .gpx_ram (ORIGIN(SRAM) + LENGTH(SRAM) - STACK_SIZE - GPX_RAM_SIZE) (NOLOAD) :
+    {
+        _sgpx = .;
+        . = _sgpx + GPX_RAM_SIZE;
+        _egpx = .;
+    } > SRAM
     .stack (ORIGIN(SRAM) + LENGTH(SRAM) - STACK_SIZE) (NOLOAD) :
     {
         _sstack = .;

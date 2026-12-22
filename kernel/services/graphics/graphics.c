@@ -32,6 +32,21 @@ gfx_rect_t gfx_screen(void)
     return r;
 }
 
+/* Boards without 2D hardware: the software paths below draw instead. */
+__attribute__((weak)) bool port_gfx_fill(uint16_t *dst, uint32_t stride, uint32_t height, int x, int y, int w,
+                                         int h, uint16_t top, uint16_t bottom, uint8_t alpha, int radius)
+{
+    (void)dst; (void)stride; (void)height; (void)x; (void)y; (void)w; (void)h;
+    (void)top; (void)bottom; (void)alpha; (void)radius;
+    return false;
+}
+__attribute__((weak)) bool port_gfx_copy(uint16_t *dst, uint32_t stride, uint32_t height, int x, int y, int w,
+                                         int h, const uint16_t *src, uint32_t src_stride)
+{
+    (void)dst; (void)stride; (void)height; (void)x; (void)y; (void)w; (void)h; (void)src; (void)src_stride;
+    return false;
+}
+
 static int max_of(int a, int b) { return a > b ? a : b; }
 static int min_of(int a, int b) { return a < b ? a : b; }
 
@@ -45,6 +60,11 @@ void gfx_fill(gfx_rect_t clip, gfx_rect_t rect, uint16_t color)
     int y1 = min_of(min_of(rect.y + rect.h, clip.y + clip.h), height);
     const uint32_t two = color | ((uint32_t)color << 16);
 
+    if (x0 < x1 && y0 < y1 &&
+        port_gfx_fill(buffer, width, height, x0, y0, x1 - x0, y1 - y0, color, color, 255, 0)) {
+        mark(y0, y1);
+        return;
+    }
     for (int y = y0; y < y1 && x0 < x1; y++) {
         uint16_t *to = buffer + y * width + x0;
         int count = x1 - x0;
@@ -149,6 +169,12 @@ void gfx_blit(gfx_rect_t clip, int x, int y, int w, int h, int stride, const uin
     int x1 = min_of(min_of(x + w, clip.x + clip.w), width);
     int y1 = min_of(min_of(y + h, clip.y + clip.h), height);
 
+    if (x0 < x1 && y0 < y1 &&
+        port_gfx_copy(buffer, width, height, x0, y0, x1 - x0, y1 - y0, pixels + (y0 - y) * stride + (x0 - x),
+                      (uint32_t)stride)) {
+        mark(y0, y1);
+        return;
+    }
     for (int row = y0; row < y1; row++) {
         copy_row(buffer + row * width + x0, pixels + (row - y) * stride + (x0 - x), x1 - x0);
     }

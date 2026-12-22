@@ -183,4 +183,14 @@ const uint8_t *port_pod_exec(const uint8_t *image, uint32_t size);
  * *base. The weak default offers none. */
 uint32_t port_pod_fast(uint32_t stored_size, uint32_t ram_size, uint8_t **base);
 
+/* 2D drawing in hardware (since interface 0.12). Both draw into an RGB565 surface "stride" pixels
+ * wide and "height" rows high, clipped to it, and return once the pixels are written. They return
+ * false on a board without 2D hardware; the caller then draws in software. The weak defaults do.
+ * port_gfx_fill: a box, vertical gradient from top to bottom colour, alpha 1-255, rounded corners
+ * of the given radius (0: square). port_gfx_copy: copies w x h pixels from src to x, y. */
+bool port_gfx_fill(uint16_t *dst, uint32_t stride, uint32_t height, int x, int y, int w, int h,
+                   uint16_t top, uint16_t bottom, uint8_t alpha, int radius);
+bool port_gfx_copy(uint16_t *dst, uint32_t stride, uint32_t height, int x, int y, int w, int h,
+                   const uint16_t *src, uint32_t src_stride);
+
 #endif

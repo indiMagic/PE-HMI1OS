@@ -7,6 +7,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(K ${CMAKE_CURRENT_SOURCE_DIR}/../../kernel)
 set(T ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party)
 
+file(GLOB DAVE2D_SOURCES ${T}/dave2d/src/*.c)
 add_executable(embrinos
     src/startup.c
     src/main.c
@@ -17,6 +18,8 @@ add_executable(embrinos
     src/store.c
     src/usbh.c
     src/fastmem.c
+    src/dave_port.c
+    src/gfx2d.c
     src/port_s7g2.c
     ${K}/supervisor.c
     ${K}/pod_image.c
@@ -39,6 +42,7 @@ add_executable(embrinos
     ${T}/littlefs/lfs.c
     ${T}/littlefs/lfs_util.c
     ${T}/micro-ecc/uECC.c
+    ${DAVE2D_SOURCES}
     ${T}/FreeRTOS/tasks.c
     ${T}/FreeRTOS/list.c
     ${T}/FreeRTOS/portable/GCC/ARM_CM7/r0p1/port.c
@@ -61,12 +65,15 @@ target_include_directories(embrinos PRIVATE
     ${K}/services/splash
     ${T}/littlefs
     ${T}/micro-ecc
+    ${T}/dave2d/inc
+    ${T}/dave2d/src
     ${T}/FreeRTOS/include
     ${T}/FreeRTOS/portable/GCC/ARM_CM7/r0p1
 )
 
 # Third-party code is not ours to fix.
 set_source_files_properties(${T}/micro-ecc/uECC.c PROPERTIES COMPILE_OPTIONS "-w;-O2")
+set_source_files_properties(${DAVE2D_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
 target_compile_definitions(embrinos PRIVATE uECC_SUPPORTS_secp160r1=0 uECC_SUPPORTS_secp192r1=0
     uECC_SUPPORTS_secp224r1=0 uECC_SUPPORTS_secp256k1=0 uECC_SUPPORT_COMPRESSED_POINT=0)
 
