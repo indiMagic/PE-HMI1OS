@@ -175,16 +175,6 @@ bool port_usb_attached(bool watch)
     config_mailbox_poll();
     return usbh_poll();
 }
-bool port_audio_start(void) { return false; }
-uint32_t port_audio_write(const int16_t *samples, uint32_t frames)
-{
-    (void)samples; (void)frames;
-    return 0;
-}
-uint32_t port_audio_played(void) { return 0; }
-void port_audio_pause(bool paused) { (void)paused; }
-void port_audio_volume(uint32_t percent) { (void)percent; }
-void port_audio_stop(void) {}
 bool port_net_enabled(void) { return false; }
 bool port_net_status(port_net_t *out) { (void)out; return false; }
 void port_net_stop(void) {}

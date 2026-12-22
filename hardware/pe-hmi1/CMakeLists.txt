@@ -20,6 +20,7 @@ add_executable(embrinos
     src/fastmem.c
     src/dave_port.c
     src/gfx2d.c
+    src/audio.c
     src/port_s7g2.c
     ${K}/supervisor.c
     ${K}/pod_image.c
