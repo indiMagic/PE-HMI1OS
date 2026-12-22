@@ -274,7 +274,9 @@ bool port_touch_init(void)
     return touch_read(0x02, status, 1);
 }
 
-/* True while a finger is on the glass. The controller reports x across 800 and y across 480. */
+/* True while a finger is on the glass. The FT5302 on this board is mounted in portrait: its x runs
+ * down the 480-pixel height and its y across the 800-pixel width (measured by touching the four
+ * corners: raw (40, 21) top left, (20, 787) top right, (450, 42) bottom left, (462, 764) bottom right). */
 bool port_touch_state(uint16_t *x, uint16_t *y)
 {
     uint8_t d[5];
@@ -283,16 +285,11 @@ bool port_touch_state(uint16_t *x, uint16_t *y)
         i2c_clear();
         return false;
     }
-    static uint8_t last[5];
-    if (memcmp(last, d, sizeof d) != 0) { /* TEMP: raw controller data while bringing touch up */
-        memcpy(last, d, sizeof d);
-        board_log("touch raw %02X %02X %02X %02X %02X", d[0], d[1], d[2], d[3], d[4]);
-    }
     if ((d[0] & 0x0FU) == 0 || (d[1] >> 6) == 1U) { /* none, or "lift up" */
         return false;
     }
-    uint32_t px = (uint32_t)((d[1] & 0x0FU) << 8) | d[2];
-    uint32_t py = (uint32_t)((d[3] & 0x0FU) << 8) | d[4];
+    uint32_t py = (uint32_t)((d[1] & 0x0FU) << 8) | d[2]; /* the controller's x is the screen's y */
+    uint32_t px = (uint32_t)((d[3] & 0x0FU) << 8) | d[4];
     *x = (uint16_t)(px < WIDTH ? px : WIDTH - 1U);
     *y = (uint16_t)(py < HEIGHT ? py : HEIGHT - 1U);
     return true;
