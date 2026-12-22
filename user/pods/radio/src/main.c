@@ -1,12 +1,14 @@
-/* World Radio (light): pick a region, a country and a station; it plays over Wi-Fi.
- * Region tabs at the top, countries on the left, the country's stations on the right, and the
- * station that plays at the bottom with its song title, Stop and the volume. Drawn with the
- * kernel's fill and text calls; the player runs between touches (stream.c). */
+/* World Radio (light): pick a country on the world map, or from the lists, and a station; it plays
+ * over Wi-Fi. Tabs at the top: Map/List and the regions (on the map they zoom to the region). The
+ * map shows a dot on each country with stations; a tap on a country lists its stations beside it.
+ * At the bottom the station that plays, its song title, Stop and the volume. Drawn with the
+ * kernel's fill, text and copy calls; the player runs between touches (stream.c). */
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "embrin/kgate.h"
+#include "lz.h"
 #include "radio.h"
 
 #define RGB(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
@@ -22,7 +24,7 @@
 #define RED RGB(255, 96, 88)
 
 #define BIG_W 12   /* about one character of the large font */
-#define SMALL_W 8  /* and of the small one */
+#define SMALL_W 10 /* and of the small one (wide letters and digits: about 9 to 10) */
 
 /* Layout (the Pod's area is 800 x 432) */
 #define TAB_H 40
@@ -40,6 +42,19 @@
 #define BAR_Y 350
 
 static int W, H;
+const char *radio_text; /* unpacked into big memory at the start */
+
+#define TABS 8 /* Map/List, then the regions */
+static bool map_mode = true;
+static int view;            /* map: 0 the world, 1..7 a region */
+static int picked = -1;     /* the country chosen on the map */
+static int panel_x;         /* where its station list is (left or right of it) */
+#define PANEL_W 330
+#define PANEL_ROW 44
+#define ZOOM_SIZE 50
+static int zoom_x; /* the + and - buttons, on the side away from the panel */
+#define ZOOM_IN_Y (TAB_H + MAP_H - 2 * ZOOM_SIZE - 14)
+#define ZOOM_OUT_Y (TAB_H + MAP_H - ZOOM_SIZE - 6)
 
 static void fill(int x, int y, int w, int h, uint16_t c) { (void)kg_fill_rect(x, y, w, h, c); }
 static void big(int x, int y, const char *s, uint16_t c) { (void)kg_draw_text(x, y, s, (uint32_t)strlen(s), c); }
@@ -96,13 +111,54 @@ static int pages(int n, int per) { return n <= 0 ? 1 : (n + per - 1) / per; }
 static void draw_tabs(void)
 {
     fill(0, 0, W, TAB_H, BG);
-    const int w = W / radio_region_count;
-    for (int r = 0; r < radio_region_count; r++) {
-        const bool on = r == region;
-        fill(r * w + 2, 2, w - 4, TAB_H - 4, on ? ACCENT : PANEL);
-        const char *name = radio_region_names[r];
-        small(r * w + (w - (int)strlen(name) * SMALL_W) / 2, 13, name, on ? BG : INK);
+    const int w = W / TABS;
+    for (int t = 0; t < TABS; t++) {
+        const bool on = map_mode ? (t == 0 ? false : t == view) : t == region + 1;
+        const char *name = t == 0 ? (map_mode ? "List" : "Map") : radio_region_names[t - 1];
+        const uint16_t bg = t == 0 ? RGB(26, 72, 140) : on ? ACCENT : PANEL;
+        fill(t * w + 2, 2, w - 4, TAB_H - 4, bg);
+        small(t * w + (w - (int)strlen(name) * SMALL_W) / 2, 13, name, on ? BG : INK);
     }
+}
+
+/* ---- The map and the stations of the country picked on it ---- */
+
+static void draw_panel(void)
+{
+    if (picked < 0) {
+        return;
+    }
+    const radio_country_t *c = &radio_countries[picked];
+    const int h = 42 + c->count * PANEL_ROW + 6;
+    fill(panel_x, TAB_H + 8, PANEL_W, h, PANEL);
+    fit(panel_x + 12, TAB_H + 16, PANEL_W - 24, RADIO_TEXT(c->name), ACCENT);
+    for (int i = 0; i < c->count; i++) {
+        const int s = c->first + i, y = TAB_H + 50 + i * PANEL_ROW;
+        const bool playing = s == stream_station();
+        fill(panel_x + 6, y, PANEL_W - 12, PANEL_ROW - 4, playing ? ROW_ON : ROW);
+        fit(panel_x + 14, y + 4, PANEL_W - 84, RADIO_TEXT(radio_stations[s].name), INK);
+        const bool https = strncmp(RADIO_TEXT(radio_stations[s].url), "https", 5) == 0;
+        small(panel_x + PANEL_W - 60, y + 12, https ? "https" : "http", DIM);
+    }
+}
+
+static void draw_map(void)
+{
+    map_draw(picked);
+    map_show(TAB_H);
+    int x = 0, y;
+    if (picked >= 0 && !map_dot(picked, &x, &y)) {
+        x = 0;
+    }
+    panel_x = x < MAP_W / 2 ? W - PANEL_W - 8 : 8; /* beside the country, not over it */
+    zoom_x = panel_x > 8 ? 8 : W - ZOOM_SIZE - 8;
+    if (picked >= 0) {
+        draw_panel();
+    } else {
+        small(80, TAB_H + MAP_H - 24, "Drag to move, + and - to zoom, tap a country", DIM);
+    }
+    button(zoom_x, ZOOM_IN_Y, ZOOM_SIZE, ZOOM_SIZE, "+", PANEL, INK);
+    button(zoom_x, ZOOM_OUT_Y, ZOOM_SIZE, ZOOM_SIZE, "-", PANEL, INK);
 }
 
 static void pager(int x, int w, int page, int count)
@@ -147,7 +203,7 @@ static void draw_stations(void)
         if (playing) {
             fill(S_X, y, 6, S_ROW - 4, ACCENT);
         }
-        fit(S_X + 16, y + 6, S_W - 90, RADIO_TEXT(radio_stations[s].name), INK);
+        fit(S_X + 16, y + 6, S_W - 96, RADIO_TEXT(radio_stations[s].name), INK);
         const bool https = strncmp(RADIO_TEXT(radio_stations[s].url), "https", 5) == 0;
         small(S_X + S_W - 64, y + 14, https ? "https" : "http", DIM);
     }
@@ -182,8 +238,12 @@ static void draw_all(void)
 {
     fill(0, 0, W, H, BG);
     draw_tabs();
-    draw_countries();
-    draw_stations();
+    if (map_mode) {
+        draw_map();
+    } else {
+        draw_countries();
+        draw_stations();
+    }
     draw_bar();
 }
 
@@ -192,13 +252,59 @@ static void draw_all(void)
 static void tap(int x, int y)
 {
     if (y < TAB_H) {
-        const int r = x / (W / radio_region_count);
-        if (r >= 0 && r < radio_region_count && r != region) {
-            pick_region(r);
-            draw_tabs();
-            draw_countries();
-            draw_stations();
+        const int t = x / (W / TABS);
+        if (t == 0) { /* Map <-> List */
+            map_mode = !map_mode;
+            if (map_mode) {
+                view = region + 1;
+                map_set_view(view);
+                picked = country >= 0 && radio_countries[country].region == region ? country : -1;
+            } else {
+                pick_region(view > 0 ? view - 1 : picked >= 0 ? radio_countries[picked].region : 0);
+                if (picked >= 0) {
+                    country = picked;
+                    for (int i = 0; i < country_n; i++) {
+                        if (countries[i] == picked) {
+                            country_page = i / C_ROWS;
+                        }
+                    }
+                }
+            }
+            draw_all();
+        } else if (t > 0 && t <= radio_region_count) {
+            if (map_mode) { /* the map goes to the region (again: the world) */
+                view = view == t ? 0 : t;
+                map_set_view(view);
+                picked = picked >= 0 && radio_countries[picked].region == t - 1 ? picked : -1;
+                draw_tabs();
+                draw_map();
+            } else if (t - 1 != region) {
+                pick_region(t - 1);
+                draw_tabs();
+                draw_countries();
+                draw_stations();
+            }
         }
+        return;
+    }
+    if (map_mode && y < TAB_H + MAP_H) {
+        if (inside(x, y, zoom_x, ZOOM_IN_Y, ZOOM_SIZE, ZOOM_SIZE) || inside(x, y, zoom_x, ZOOM_OUT_Y, ZOOM_SIZE, ZOOM_SIZE)) {
+            map_zoom(y < ZOOM_OUT_Y ? 1.6f : 1.0f / 1.6f);
+            draw_map();
+            return;
+        }
+        if (picked >= 0 && x >= panel_x && x < panel_x + PANEL_W) { /* a station in the panel */
+            const radio_country_t *c = &radio_countries[picked];
+            const int i = (y - TAB_H - 50) / PANEL_ROW;
+            if (y >= TAB_H + 50 && i < c->count) {
+                stream_play(c->first + i);
+                draw_panel();
+                draw_bar();
+            }
+            return;
+        }
+        picked = map_pick(x, y - TAB_H);
+        draw_map();
         return;
     }
     if (y >= PAGE_Y && y < PAGE_Y + PAGE_H) {
@@ -241,7 +347,11 @@ static void tap(int x, int y)
     if (y >= BAR_Y) {
         if (inside(x, y, 490, BAR_Y + 14, 110, 54)) {
             stream_stop();
-            draw_stations();
+            if (map_mode) {
+                draw_panel();
+            } else {
+                draw_stations();
+            }
             draw_bar();
         } else if (inside(x, y, 616, BAR_Y + 14, 54, 54) || inside(x, y, 730, BAR_Y + 14, 54, 54)) {
             volume += x < 700 ? -10 : 10;
@@ -252,18 +362,43 @@ static void tap(int x, int y)
     }
 }
 
+/* True if a touch here starts moving the map (not on a button or the station panel). */
+static bool on_open_map(int x, int y)
+{
+    if (!map_mode || y < TAB_H || y >= TAB_H + MAP_H) {
+        return false;
+    }
+    if (inside(x, y, zoom_x, ZOOM_IN_Y, ZOOM_SIZE, 2 * ZOOM_SIZE + 8)) {
+        return false;
+    }
+    const int panel_h = picked >= 0 ? 56 + radio_countries[picked].count * PANEL_ROW : 0;
+    return !(picked >= 0 && inside(x, y, panel_x, TAB_H + 8, PANEL_W, panel_h));
+}
+
 int pod_main(void)
 {
     const uint32_t size = kg_screen_size();
     W = (int)(size >> 16);
     H = (int)(size & 0xFFFFU);
     uint32_t big_size = 0;
-    void *memory = kg_big_memory(&big_size);
-    pick_region(0);
-    draw_all();
-    if (!stream_init(memory, big_size)) {
-        small(16, BAR_Y + 30, "Not enough memory for the player", RED);
+    uint8_t *memory = kg_big_memory(&big_size);
+    /* Big memory: the player's buffers, the unpacked text and map, the map's picture. */
+    const uint32_t blob_room = (radio_blob_size + 3U) & ~3U;
+    if (memory == NULL || big_size < STREAM_MEMORY + blob_room + MAP_MEMORY ||
+        lz_decode(radio_packed, radio_packed_size, memory + STREAM_MEMORY, blob_room) != radio_blob_size) {
+        fill(0, 0, W, H, BG);
+        big(20, 20, "Not enough memory for the radio", RED);
+        for (;;) {
+            kg_sleep_ms(1000);
+        }
     }
+    radio_text = (const char *)(memory + STREAM_MEMORY);
+    (void)stream_init(memory, STREAM_MEMORY);
+    (void)map_init(memory + STREAM_MEMORY + radio_text_size, memory + STREAM_MEMORY + blob_room,
+                   big_size - STREAM_MEMORY - blob_room);
+    pick_region(0);
+    map_set_view(0);
+    draw_all();
     stream_volume(volume);
 
     uint32_t seen = KG_TOUCH_PRESS(kg_touch()), last_check = 0;
@@ -280,10 +415,41 @@ int pod_main(void)
                 draw_bar();
             }
         }
+        /* A touch on the open map moves it while the finger moves; a short touch picks a
+         * country. Other touches act at once. */
+        static bool gesture, dragged;
+        static int start_x, start_y, last_x, last_y;
+        static uint32_t last_move;
         const uint32_t t = kg_touch();
+        const int tx = KG_TOUCH_X(t), ty = KG_TOUCH_Y(t);
         if (KG_TOUCH_DOWN(t) && KG_TOUCH_PRESS(t) != seen) {
             seen = KG_TOUCH_PRESS(t);
-            tap(KG_TOUCH_X(t), KG_TOUCH_Y(t));
+            if (on_open_map(tx, ty)) {
+                gesture = true;
+                dragged = false;
+                start_x = last_x = tx;
+                start_y = last_y = ty;
+            } else {
+                tap(tx, ty);
+            }
+        } else if (KG_TOUCH_DOWN(t) && gesture) {
+            if (tx - start_x > 10 || start_x - tx > 10 || ty - start_y > 10 || start_y - ty > 10) {
+                dragged = true;
+            }
+            if (dragged && (tx != last_x || ty != last_y) && now - last_move >= 50U) {
+                map_pan(tx - last_x, ty - last_y);
+                last_x = tx;
+                last_y = ty;
+                last_move = now;
+                map_draw(picked);
+                map_show(TAB_H);
+            }
+        } else if (!KG_TOUCH_DOWN(t) && gesture) {
+            gesture = false;
+            if (!dragged) {
+                picked = map_pick(start_x, start_y - TAB_H);
+            }
+            draw_map();
         }
         kg_sleep_ms(stream_state() == ST_IDLE || stream_state() == ST_ERROR ? 15 : 2);
     }
