@@ -31,3 +31,6 @@ build/
 
 # Release packages (made from a tagged commit)
 release/
+
+# Editor settings of this PC
+.vscode/
