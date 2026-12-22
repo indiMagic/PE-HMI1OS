@@ -37,19 +37,29 @@ links, but no register value has been seen working. Expect to fix bits when the 
 | Touch: FT5302 by bit-banged I2C | written | `src/display.c` |
 | Sandbox: Cortex-M4 MPU, 5 of 8 regions | written | `src/port_s7g2.c` |
 | FreeRTOS: the CM7 r0p1 port of V10.3.1 (same ARMv7-M code), 1 kHz tick | in use | `src/FreeRTOSConfig.h` |
-| eMMC (SDHI1) and the Pod store on it | **not written** | needs a kernel step, see below |
+| eMMC on SDHI1 (4-bit, polled, CMD0/1/2/3/7/6/8/12/13/17/18/24/25) | written, not run | `src/emmc.c` |
+| Pod store, `embrin.cfg` copies and file area on the eMMC | written, not run | `src/store.c` |
 | Ethernet (KSZ8091, ETHERC1), USB, audio (DAC + WM9001), RNG, sensors | not written | functions answer "not available" |
-| Config on the board, file area | not written | `port_config` returns none |
 
-Home starts without Pods until the eMMC store exists. Missing steps, in order:
+### How Pods are stored and run
+
+The eMMC cannot be read through a pointer, so `store.c` keeps the 30 Pod places (64 KB each) and the two
+`embrin.cfg` copies as a mirror in SDRAM (0x90400000, 2 MB), loaded at start and written through to the
+eMMC on every change (with read-back). The card is used from 16 MB on; a card without the "EMBRSTOR"
+signature sector is formatted (places blank) on first use. A Pod is copied from the mirror into the
+16 MB slot when it starts. This needed two functions appended to the driver interface (0.12):
+`port_pod_link` (the address a Pod is linked for: always the slot here) and `port_pod_exec` (copies
+the Pod there). Both have weak defaults in `supervisor.c`, so the STM32 port is unchanged. Install and
+move code in `manage.c` uses `port_pod_link`.
+
+Limits: 30 places of 64 KB (1.9 MB of Pods); a Pod larger than that, like Radio, is still the open
+decision above. The JPEG block area was given up for the mirror (the JPEG decoder is not written).
+
+Missing steps, in order:
 1. Run it: `flash.ps1 -Build` (backup first, `-Yes` to write) and read the log (`monitor.ps1 -Port COMx`
    on the RS-232 connector, or the ring buffer `board_log_ring` in a debugger).
-2. eMMC: SDHI1 in 4-bit mode (pins P5_0..P5_5, reset P9_3), then Pod places on it.
-3. The kernel reads a Pod through a pointer (`port_pod_store`). Here the Pod must be copied from
-   the eMMC into the SDRAM slot first. Plan: a new function at the end of the driver interface,
-   `port_pod_load(index, &image, &size)`, used where the supervisor starts a Pod; the places keep
-   being scanned through small reads for the icon. Pods keep large read-only data on the eMMC and read it
-   with a storage call.
+2. Check the eMMC on the first log: "Store: eMMC ... MB" (clock divider, CMD6 bus width, sector mode).
+3. Pods keep large read-only data on the eMMC and read it with a storage call (not designed yet).
 4. Interrupts: peripheral interrupts need an ICU event link (manual chapter 14); everything so far polls.
 5. Ethernet, USB, audio, config and file area.
 

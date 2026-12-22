@@ -33,6 +33,7 @@ int main(void)
     if (!port_touch_init()) {
         board_log("WARNING: touch controller not found");
     }
+    port_store_init();
     port_console_init();
     kernel_start();
 }

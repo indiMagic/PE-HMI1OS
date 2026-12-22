@@ -141,6 +141,14 @@ static uint32_t pod_touch(void)
            ((uint32_t)(x > 0 ? x : 0) << 12) | (uint32_t)(y > 0 ? y : 0);
 }
 
+/* Defaults of the two optional port functions: a Pod runs where it is stored. */
+__attribute__((weak)) uint32_t port_pod_link(const uint8_t *image) { return (uint32_t)(uintptr_t)image; }
+__attribute__((weak)) const uint8_t *port_pod_exec(const uint8_t *image, uint32_t size)
+{
+    (void)size;
+    return image;
+}
+
 /* Checks the image in a flash place; NULL if it can be launched. */
 static const char *stored_pod_error(uint32_t index, const uint8_t **image, kpod_header_t *h)
 {
@@ -159,7 +167,7 @@ static const char *stored_pod_error(uint32_t index, const uint8_t **image, kpod_
     uint32_t block, whole;
     const uint8_t *first = port_pod_store(0, &whole);
     (void)port_pod_store(port_pod_store_count() - 1U, &block);
-    const kpod_limits_t limits = {(uint32_t)(uintptr_t)*image, room, (uint32_t)(uintptr_t)ram,
+    const kpod_limits_t limits = {port_pod_link(*image), room, (uint32_t)(uintptr_t)ram,
                                   ram_size, port_pod_arch(),
                                   block, (uint32_t)(*image - first)};
     return kpod_check(*image, &limits);
@@ -183,7 +191,12 @@ static void run_pod(uint32_t index)
     }
     memcpy(name, h.name, sizeof name);
     notice[0] = '\0';
-    /* Code stays in flash; only the Pod's RAM area is prepared. */
+    /* Code stays in flash (or is copied to where it runs); the Pod's RAM area is prepared. */
+    image = port_pod_exec(image, h.image_size);
+    if (image == NULL) {
+        port_log("Pod could not be loaded");
+        return;
+    }
     const uint32_t ram_given = port_pod_protect(image, h.image_size, h.ram_size);
     /* The whole area, not only this Pod's share: nothing of any earlier run is left. */
     memset(ram, 0, ram_room);

@@ -76,28 +76,8 @@ void port_restart(void)
     }
 }
 
-/* ---- Pod storage: the eMMC driver is not written yet, so there are no places and no sources ---- */
+/* ---- Pod storage, embrin.cfg and the file area are in store.c ---- */
 
-uint32_t port_pod_store_count(void) { return 0; }
-uint8_t *port_pod_store(uint32_t index, uint32_t *size)
-{
-    (void)index;
-    *size = 0;
-    return NULL;
-}
-bool port_pod_store_erase(uint32_t index) { (void)index; return false; }
-bool port_pod_store_write(uint32_t index, const uint8_t *image, uint32_t size)
-{
-    (void)index; (void)image; (void)size;
-    return false;
-}
-bool port_pod_store_begin(uint32_t index, uint32_t size) { (void)index; (void)size; return false; }
-bool port_pod_store_append(uint32_t index, uint32_t offset, const uint8_t *data, uint32_t size)
-{
-    (void)index; (void)offset; (void)data; (void)size;
-    return false;
-}
-void port_pod_store_abort(uint32_t index, uint32_t size) { (void)index; (void)size; }
 uint32_t port_media_count(void) { return 0; }
 const char *port_media_name(uint32_t media) { (void)media; return ""; }
 const char *port_media_open(uint32_t media) { (void)media; return "not available"; }
@@ -112,31 +92,6 @@ bool port_media_read_many(uint32_t media, uint32_t sector, uint8_t *buffer, uint
     return false;
 }
 void port_media_close(uint32_t media) { (void)media; }
-uint32_t port_fs_blocks(uint32_t *block_size) { *block_size = 0; return 0; }
-bool port_fs_read(uint32_t block, uint32_t offset, void *buffer, uint32_t size)
-{
-    (void)block; (void)offset; (void)buffer; (void)size;
-    return false;
-}
-bool port_fs_program(uint32_t block, uint32_t offset, const void *data, uint32_t size)
-{
-    (void)block; (void)offset; (void)data; (void)size;
-    return false;
-}
-bool port_fs_erase(uint32_t block) { (void)block; return false; }
-uint32_t port_flash_blocks(void) { return 0; }
-bool port_flash_erase_block(uint32_t index) { (void)index; return false; }
-const uint8_t *port_config(uint32_t copy, uint32_t *size)
-{
-    (void)copy;
-    *size = 0;
-    return NULL;
-}
-bool port_config_write(uint32_t copy, const void *data, uint32_t size)
-{
-    (void)copy; (void)data; (void)size;
-    return false;
-}
 void port_net_configure(bool dhcp, uint32_t ip, uint32_t mask, uint32_t gateway, uint32_t dns)
 {
     (void)dhcp; (void)ip; (void)mask; (void)gateway; (void)dns;

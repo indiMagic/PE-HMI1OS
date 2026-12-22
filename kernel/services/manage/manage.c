@@ -125,7 +125,7 @@ static uint32_t pod_blocks(uint32_t index)
     if (h.magic != KPOD_MAGIC) {
         return 0;
     }
-    if (h.flash_addr != (uint32_t)(uintptr_t)image || h.image_size < sizeof h ||
+    if (h.flash_addr != port_pod_link(image) || h.image_size < sizeof h ||
         h.image_size > room) {
         return 1; /* damaged: it can still be removed */
     }
@@ -302,7 +302,7 @@ static uint32_t movable_size(uint32_t index, uint32_t buffer)
     kpod_header_t h;
 
     memcpy(&h, image, sizeof h);
-    if (h.magic != KPOD_MAGIC || h.flash_addr != (uint32_t)(uintptr_t)image ||
+    if (h.magic != KPOD_MAGIC || h.flash_addr != port_pod_link(image) ||
         h.image_size < sizeof h || h.image_size > room) {
         return 0;
     }
@@ -402,11 +402,11 @@ static bool move_pod(const move_t *move, uint8_t *buffer, uint32_t buffer_size)
         return false;
     }
     memcpy(buffer, from, size);
-    if (kpod_relocate(buffer, size, (uint32_t)(uintptr_t)to) != NULL) {
+    if (kpod_relocate(buffer, size, port_pod_link(to)) != NULL) {
         return false;
     }
     port_pod_memory(&ram, &ram_size);
-    const kpod_limits_t limits = {(uint32_t)(uintptr_t)to, room, (uint32_t)(uintptr_t)ram, ram_size,
+    const kpod_limits_t limits = {port_pod_link(to), room, (uint32_t)(uintptr_t)ram, ram_size,
                                   port_pod_arch(), block_size(), move->to * block_size()};
     return kpod_check(buffer, &limits) == NULL && port_pod_store_write(move->to, buffer, size) &&
            port_pod_store_erase(move->from);
@@ -534,7 +534,7 @@ static bool pick_place(const char *file_name, const kpod_header_t *header, uint3
     kpod_header_t h = *header;
     const uint8_t *base = port_pod_store(0, &room);
     const uint32_t block = block_size(), count = port_pod_store_count();
-    const uint32_t linked = (h.flash_addr - (uint32_t)(uintptr_t)base) / block;
+    const uint32_t linked = (h.flash_addr - port_pod_link(base)) / block;
 
     h.name[KPOD_NAME_LEN - 1] = '\0';
     previous = installed_as(h.name);
@@ -647,7 +647,7 @@ static void open_big(const fat_entry_t *file)
     }
     const uint32_t block = block_size();
     const uint8_t *target = port_pod_store(index, &room);
-    big_target = (uint32_t)(uintptr_t)target;
+    big_target = port_pod_link(target);
     if (big_target != h.flash_addr) {
         error = big_scan.reloc_count == 0 ? "built for one place only" : NULL;
         h.flash_addr = big_target;
@@ -719,11 +719,11 @@ static void open_file(const fat_entry_t *file)
         return;
     }
     const uint8_t *target = port_pod_store(index, &room);
-    if ((uint32_t)(uintptr_t)target != h.flash_addr) {
-        error = kpod_relocate(stage, file_size, (uint32_t)(uintptr_t)target);
+    if (port_pod_link(target) != h.flash_addr) {
+        error = kpod_relocate(stage, file_size, port_pod_link(target));
     }
     if (error == NULL) {
-        limits = (kpod_limits_t){(uint32_t)(uintptr_t)target, room, (uint32_t)(uintptr_t)ram,
+        limits = (kpod_limits_t){port_pod_link(target), room, (uint32_t)(uintptr_t)ram,
                                  ram_size, port_pod_arch(), block, index * block};
         error = kpod_check(stage, &limits);
     }

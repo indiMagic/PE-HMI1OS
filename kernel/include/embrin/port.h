@@ -169,4 +169,12 @@ void port_restart(void);
  * the other numbers are ignored. Addresses have the first number in the lowest byte. */
 void port_net_configure(bool dhcp, uint32_t ip, uint32_t mask, uint32_t gateway, uint32_t dns);
 
+/* Boards whose Pod store cannot be executed from (Pods on an eMMC card), since interface 0.12.
+ * port_pod_link: the address a Pod image kept at "image" (a pointer from port_pod_store) is linked to
+ * run at. The weak default is "image" itself: the Pod runs where it is stored.
+ * port_pod_exec: makes the checked image ready to run and returns where it runs; NULL if that fails.
+ * The weak default returns "image". A board that copies the Pod somewhere (to RAM) does it here. */
+uint32_t port_pod_link(const uint8_t *image);
+const uint8_t *port_pod_exec(const uint8_t *image, uint32_t size);
+
 #endif

@@ -10,5 +10,6 @@ void port_sandbox_init(void); /* MPU: privileged code sees all, Pods see nothing
 bool port_display_init(void); /* GLCDC, 800 x 480 RGB565 */
 bool port_touch_init(void);
 void port_console_init(void);
+void port_store_init(void);   /* eMMC: starts the card and loads the Pod places and embrin.cfg */
 
 #endif

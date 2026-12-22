@@ -134,4 +134,24 @@
 #define GLCDC_TCON_DE GLC(0x428)
 #define GLCDC_PANEL_CLK GLC(0x450)
 
+/* Chapter 43, SD/MMC Host Interface (SDHI1 at 0x40062400) */
+#define SDHI1_BASE 0x40062400UL
+#define SDH(off) REG32(SDHI1_BASE + (off))
+#define SDH16(off) REG16(SDHI1_BASE + (off))
+#define SDHI_CMD SDH(0x00)
+#define SDHI_ARG SDH(0x08)
+#define SDHI_STOP SDH(0x10)
+#define SDHI_SECCNT SDH(0x14)
+#define SDHI_RSP10 SDH(0x18)
+#define SDHI_INFO1 SDH(0x38)
+#define SDHI_INFO2 SDH(0x3C)
+#define SDHI_INFO1_MASK SDH(0x40)
+#define SDHI_INFO2_MASK SDH(0x44)
+#define SDHI_CLK_CTRL SDH(0x48)
+#define SDHI_SIZE SDH(0x4C)
+#define SDHI_OPTION SDH(0x50)
+#define SDHI_BUF0 SDH(0x60)
+#define SDHI_DMAEN SDH(0x1B0)
+#define SDHI_SOFT_RST SDH(0x1C0)
+
 #endif
