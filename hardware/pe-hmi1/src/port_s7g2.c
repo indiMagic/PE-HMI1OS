@@ -11,6 +11,7 @@
 #include "embrin/port.h"
 #include "memmap.h"
 #include "port_s7g2.h"
+#include "usbh.h"
 
 /* An NVIC slot no peripheral is linked to (ICU event link not set): raised in software to hand a
  * Pod event to the kernel. */
@@ -93,16 +94,24 @@ static bool jlink_drive_present(void)
     return s[510] == 0x55 && s[511] == 0xAA && memcmp(s + 3, "EMBRJLNK", 8) == 0;
 }
 
-uint32_t port_media_count(void) { return 1; }
-const char *port_media_name(uint32_t media) { (void)media; return "J-Link drive"; }
+/* Sources: 0 is the USB drive (usbh.c), 1 the J-Link drive. */
+#define MEDIA_USB 0U
+#define MEDIA_JLINK 1U
+
+uint32_t port_media_count(void) { return 2; }
+const char *port_media_name(uint32_t media) { return media == MEDIA_USB ? "USB drive" : "J-Link drive"; }
 const char *port_media_open(uint32_t media)
 {
-    (void)media;
+    if (media == MEDIA_USB) {
+        return usbh_open(3000);
+    }
     return jlink_drive_present() ? NULL : "Nothing loaded: write a disk image over J-Link first";
 }
 bool port_media_read_many(uint32_t media, uint32_t sector, uint8_t *buffer, uint32_t count)
 {
-    (void)media;
+    if (media == MEDIA_USB) {
+        return usbh_read(sector, buffer, count);
+    }
     if (sector >= JLINK_DRIVE_SECTORS || count > JLINK_DRIVE_SECTORS - sector) {
         return false;
     }
@@ -156,12 +165,15 @@ static void config_mailbox_poll(void)
               (unsigned long)size, ok ? "written; it takes effect at the next restart" : "NOT written");
 }
 
+/* Home calls this often with watch true: the USB port stays powered and follows plug and unplug.
+ * With watch false the port keeps its state for the Menu; it is not polled. */
 bool port_usb_attached(bool watch)
 {
-    if (watch) {
-        config_mailbox_poll();
+    if (!watch) {
+        return false;
     }
-    return false;
+    config_mailbox_poll();
+    return usbh_poll();
 }
 bool port_audio_start(void) { return false; }
 uint32_t port_audio_write(const int16_t *samples, uint32_t frames)
