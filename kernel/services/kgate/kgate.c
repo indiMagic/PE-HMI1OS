@@ -72,7 +72,7 @@ static int32_t pod_draw(const kgate_pod_t *pod, uint32_t number, uint32_t ptr)
     if (d.text_len > TEXT_MAX || text == NULL) {
         return -1;
     }
-    gfx_text(area, area.x + d.x, area.y + d.y, (const char *)text, d.text_len, d.color, 1);
+    gfx_text(area, area.x + d.x, area.y + d.y, (const char *)text, d.text_len, d.color, number == KG_CALL_TEXT ? 1 : 0);
     return 0;
 }
 
@@ -575,6 +575,7 @@ kgate_action_t kgate_call(const kgate_pod_t *pod, uint32_t number, uint32_t a0, 
     }
     case KG_CALL_FILL:
     case KG_CALL_TEXT:
+    case KG_CALL_TEXT_SMALL:
         *result = (uint32_t)pod_draw(pod, number, a0);
         return KGATE_DONE;
     case KG_CALL_BLIT:

@@ -145,17 +145,26 @@ static void log_ip(const char *what, uint32_t kernel_ip)
  * with 0 or INVALID_PROFILE when the link is gone. "associated" means usable: on a network with a
  * password only after the handshake. */
 #define HANDSHAKE_DONE 0x10
+static volatile bool assoc_seen;     /* event 1 came and no disconnect since */
+static volatile uint32_t assoc_ms;   /* when the last event 1 came */
 static void on_connect(int value, QOSAL_UINT8 dev, QOSAL_UINT8 *bssid, QOSAL_BOOL bss_conn)
 {
     (void)dev;
     (void)bssid;
     (void)bss_conn;
+    if (value != A_TRUE || !assoc_seen) { /* not every repeat of event 1 */
+        board_log("Wi-Fi: event %d (%s)", value,
+                  value == A_TRUE ? "associated" : value == HANDSHAKE_DONE ? "password accepted" : value == 0 ? "disconnected" : "other");
+    }
     if (value == A_TRUE) {
+        assoc_seen = true;
+        assoc_ms = board_ms();
         associated = cfg.password[0] == '\0'; /* an open network has no handshake */
     } else if (value == HANDSHAKE_DONE) {
         associated = true;
     } else {
         associated = false;
+        assoc_seen = false;
     }
 }
 
@@ -272,22 +281,35 @@ static bool join(void)
     associated = false;
     qcom_set_connect_callback(0, (void *)on_connect);
     qcom_op_set_mode(0, QCOM_WLAN_DEV_MODE_STATION);
+    /* The name first: the module makes the WPA2 key from the password and the name together
+     * (custom_qcom_api.c: "must have already set SSID prior to this call"). */
+    qcom_set_ssid(0, cfg.ssid);
     if (cfg.password[0] != '\0') {
         qcom_sec_set_auth_mode(0, WLAN_AUTH_WPA2_PSK);
         qcom_sec_set_encrypt_mode(0, WLAN_CRYPT_AES_CRYPT);
-        qcom_sec_set_passphrase(0, cfg.password);
+        if (qcom_sec_set_passphrase(0, cfg.password) != A_OK) {
+            board_log("Wi-Fi: the module refused the password");
+            return false;
+        }
     } else {
         qcom_sec_set_auth_mode(0, WLAN_AUTH_NONE);
         qcom_sec_set_encrypt_mode(0, WLAN_CRYPT_NONE);
     }
-    qcom_set_ssid(0, cfg.ssid);
+    board_log("Wi-Fi: trying \"%s\" (password of %u characters)", cfg.ssid, (unsigned)strlen(cfg.password));
     if (qcom_commit(0) != A_OK) {
         board_log("Wi-Fi: joining \"%s\" was refused by the module", cfg.ssid);
         return false;
     }
     const uint32_t start = board_ms();
+    assoc_seen = false;
     while (!associated && board_ms() - start < JOIN_TIMEOUT_MS && !join_requested) {
         vTaskDelay(100);
+        /* If the firmware does not report the handshake, an association that stays up for 3 s
+         * counts: with a wrong password the module re-associates every half second. */
+        if (assoc_seen && board_ms() - assoc_ms > 3000U) {
+            board_log("Wi-Fi: association held for 3 s; taking the password as accepted");
+            associated = true;
+        }
     }
     if (!associated) {
         /* Stop the module's own retries: while it keeps trying, its scans come back empty. */

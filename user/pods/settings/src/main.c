@@ -22,7 +22,7 @@
 #define KEY RGB(250, 250, 252)
 #define KEY_DARK RGB(196, 200, 212)
 
-#define CHAR_W 10 /* about the width of one character of the kernel's font */
+#define CHAR_W 12 /* about the width of one character of the kernel's large font */
 #define MAX_NETS 16
 #define ROWS 5
 #define ROW_H 62
@@ -40,6 +40,7 @@ extern const uint16_t wifi_icons[6][ICON_W * ICON_H];
 
 static void fill(int x, int y, int w, int h, uint16_t c) { (void)kg_fill_rect(x, y, w, h, c); }
 static void text(int x, int y, const char *s, uint16_t c) { (void)kg_draw_text(x, y, s, (uint32_t)strlen(s), c); }
+static void small(int x, int y, const char *s, uint16_t c) { (void)kg_draw_text_small(x, y, s, (uint32_t)strlen(s), c); }
 static void text_center(int x, int y, int w, const char *s, uint16_t c)
 {
     text(x + (w - (int)strlen(s) * CHAR_W) / 2, y, s, c);
@@ -278,7 +279,7 @@ static void status_line(char *out, size_t room, uint16_t *c)
         *c = GREEN;
         break;
     default:
-        snprintf(out, room, "Could not join %s (password?) - trying again", now.ssid);
+        snprintf(out, room, "Could not join %s - wrong password? Trying again", now.ssid);
         *c = RED;
         break;
     }
@@ -308,8 +309,8 @@ static void draw_status(void)
         break;
     }
     (void)kg_blit(14, 10, ICON_W, ICON_H, wifi_icons[icon], ICON_W);
-    text(80, 12, "Wi-Fi", INK);
-    text(80, 36, line, c);
+    text(80, 8, "Wi-Fi", INK);
+    small(80, 40, line, c); /* the small font: the longest line ends before the buttons */
     button(W - 280, 12, 120, 44, scanning ? "Scanning" : "Scan", scanning ? KEY_DARK : BLUE, CARD);
     if (now.ssid[0] != '\0') {
         button(W - 150, 12, 130, 44, "Forget", RED, CARD);
@@ -337,7 +338,7 @@ static void draw_list(void)
         text(36, y + 18, n->ssid, INK);
         const int right = W - 32 - (pages() > 1 ? 80 : 0);
         if (mine) {
-            text(right - 300, y + 18, now.state == KG_WIFI_CONNECTED ? "Connected" : "Saved", now.state == KG_WIFI_CONNECTED ? GREEN : AMBER);
+            small(right - 220, y + 22, now.state == KG_WIFI_CONNECTED ? "Connected" : "Saved", now.state == KG_WIFI_CONNECTED ? GREEN : AMBER);
         }
         if (n->secure) {
             padlock(right - 110, y + 16, DIM);
@@ -349,7 +350,7 @@ static void draw_list(void)
         button(W - 92, LIST_Y + 150, 76, 140, "Down", page + 1 < pages() ? BLUE : KEY_DARK, CARD);
     }
     if (note[0] != '\0') {
-        text(20, H - 28, note, note_color);
+        small(20, H - 24, note, note_color);
     }
 }
 
@@ -387,12 +388,12 @@ static void draw_field(void)
         }
         shown[n] = '\0';
     }
-    const size_t fit = 56;
-    text(32, 74, n > fit ? shown + (n - fit) : shown, INK);
+    const size_t fit = 46; /* what fits in the box; the end of a longer password stays in view */
+    text(32, 70, n > fit ? shown + (n - fit) : shown, INK);
     char count[24];
     snprintf(count, sizeof count, "%u", (unsigned)n);
-    fill(630, 58, 30, 52, PAPER);
-    text(630, 74, count, n == 0 || n >= 8 ? DIM : RED);
+    fill(626, 58, 40, 52, PAPER);
+    small(630, 76, count, n == 0 || n >= 8 ? DIM : RED);
     button(670, 58, 120, 52, show ? "Hide" : "Show", KEY_DARK, INK);
 }
 

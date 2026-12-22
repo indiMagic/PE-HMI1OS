@@ -34,6 +34,7 @@
 #define KG_CALL_RANDOM 20      /* since 0.10 */
 #define KG_CALL_CONFIG 21      /* since 0.11 */
 #define KG_CALL_WIFI 22        /* since 0.12 */
+#define KG_CALL_TEXT_SMALL 23  /* since 0.12 */
 
 /* Operations of KG_CALL_MEDIA: movie files (.emv and .avi) on a memory card or USB drive, in its top
  * folder and its "movies" folder. Append only. */
@@ -198,6 +199,8 @@ uint32_t kg_screen_size(void);
 int32_t kg_fill_rect(int x, int y, int w, int h, uint16_t color);
 /* Draws len characters in an RGB565 color; returns 0, or a negative error. */
 int32_t kg_draw_text(int x, int y, const char *text, uint32_t len, uint16_t color);
+/* Since 0.12: like kg_draw_text in the smaller font (about two thirds of its size). */
+int32_t kg_draw_text_small(int x, int y, const char *text, uint32_t len, uint16_t color);
 /* Copies a rectangle of pixels to the screen; returns 0, or a negative error. */
 int32_t kg_blit(int x, int y, int w, int h, const uint16_t *pixels, int stride);
 /* Returns the touch state in the Pod's area; see the KG_TOUCH_ macros. */

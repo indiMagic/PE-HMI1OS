@@ -149,6 +149,39 @@ def draw_icon(key, w, h):
     return [((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3) for r, g, b in page.getdata()]
 
 
+def app_icon():
+    """96 x 96: a dark tile (top lighter, like Tones and Calculator) and the Wi-Fi symbol in green."""
+    import math
+    from PIL import ImageDraw
+    k, size = 8, 96
+    S = size * k
+    tile = Image.new('RGB', (S, S))
+    td = ImageDraw.Draw(tile)
+    for y in range(S):
+        v = int(48 - 34 * y / S)
+        td.line([(0, y), (S, y)], fill=(v, v, v + 4))
+    sym = Image.new('RGBA', (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(sym)
+    green = (48, 209, 88, 255)
+    cx, base = S / 2, S * 0.78
+    unit = S * 0.135
+    thick = int(unit * 0.62)
+    dot = unit * 0.55
+    d.ellipse([cx - dot, base - 2 * dot, cx + dot, base], fill=green)
+    cy = base - dot
+    for i in range(1, 4):
+        r = dot + unit * i
+        d.arc([cx - r, cy - r, cx + r, cy + r], 225, 315, fill=green, width=thick)
+        for ang in (225, 315):
+            a = math.radians(ang)
+            rr = r - thick / 2
+            ex, ey = cx + rr * math.cos(a), cy + rr * math.sin(a)
+            d.ellipse([ex - thick / 2, ey - thick / 2, ex + thick / 2, ey + thick / 2], fill=green)
+    tile = tile.convert('RGBA')
+    tile.alpha_composite(sym)
+    return tile.convert('RGB').resize((size, size), Image.LANCZOS)
+
+
 def main():
     home = [(k, draw_icon(k, 34, 28)) for k in ORDER]
     write_c(os.path.join(ROOT, 'kernel', 'services', 'home', 'wifi_icons.c'), 'home_wifi_icons', 34, 28,
@@ -156,12 +189,8 @@ def main():
     pod = [(k, draw_icon(k, 52, 44)) for k in ORDER]
     write_c(os.path.join(ROOT, 'user', 'pods', 'settings', 'src', 'wifi_icons.c'), 'wifi_icons', 52, 44,
             '<stdint.h>', pod)
-    # The Settings Pod's Home icon: the green picture itself, on its black, square.
-    app = Image.open(os.path.join(ART, 'wifi-app.png')).convert('RGB')
-    s = min(app.size)
-    left = (app.width - s) // 2
-    app.crop((left, 0, left + s, s)).resize((96, 96), Image.LANCZOS).save(
-        os.path.join(ROOT, 'user', 'pods', 'settings', 'icon.png'))
+    # The Settings Pod's Home icon: a dark tile like the other icons, with a crisp green symbol.
+    app_icon().save(os.path.join(ROOT, 'user', 'pods', 'settings', 'icon.png'))
     print('wifi icons written')
 
 
